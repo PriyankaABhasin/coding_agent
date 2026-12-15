@@ -59,16 +59,20 @@ class OpenRouterLLM:
 
     The key is read from OPENROUTER_API_KEY, never from code or arguments."""
 
-    def __init__(self, model: str, max_tokens: int = 16000, post: Callable = _post, retries: int = 3):
+    def __init__(self, model: str, max_tokens: int = 16000, post: Callable = _post, retries: int = 3,
+                 reasoning_effort: str | None = os.environ.get("MAC_REASONING_EFFORT")):
         key = os.environ.get("OPENROUTER_API_KEY")
         if not key:
             raise LLMError("OPENROUTER_API_KEY is not set")
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         self.model, self.max_tokens, self._post, self.retries = model, max_tokens, post, retries
+        self.reasoning_effort = reasoning_effort  # low|medium|high: less thinking = fewer tokens spent before the answer
 
     def complete(self, system: str, messages: list[dict]) -> str:
         body = {"model": self.model, "max_tokens": self.max_tokens,
                 "messages": [{"role": "system", "content": system}, *messages]}
+        if self.reasoning_effort:
+            body["reasoning"] = {"effort": self.reasoning_effort}
         for attempt in range(self.retries):
             try:
                 data = self._post(OPENROUTER_URL, self._headers, body)
@@ -92,7 +96,8 @@ class OpenRouterLLM:
         return text
 
 
-def make_llm(model: str | None = None) -> LLM:
+def make_llm(model: str | None = None, max_tokens: int | None = None) -> LLM:
     """Slugs with a provider prefix ('vendor/model') go through OpenRouter, bare names to Anthropic."""
     model = model or DEFAULT_MODEL
-    return OpenRouterLLM(model) if "/" in model else AnthropicLLM(model)
+    kw = {"max_tokens": max_tokens} if max_tokens else {}
+    return OpenRouterLLM(model, **kw) if "/" in model else AnthropicLLM(model, **kw)

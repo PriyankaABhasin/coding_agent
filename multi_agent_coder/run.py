@@ -15,11 +15,12 @@ def main() -> None:
     ap.add_argument("-o", "--out", default="out")
     ap.add_argument("--stack")
     ap.add_argument("--model", help="e.g. deepseek/deepseek-v4-pro or z-ai/glm-5.3 (OpenRouter), or a Claude model id")
+    ap.add_argument("--max-tokens", type=int, help="max output tokens per call (OpenRouter reserves credit for this up front)")
     ap.add_argument("--design-only", action="store_true", help="stop after the architecture spec")
     a = ap.parse_args()
 
     brief = Path(a.brief).read_text() if Path(a.brief).is_file() else a.brief
-    llm = make_llm(a.model)
+    llm = make_llm(a.model, a.max_tokens)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 

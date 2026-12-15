@@ -62,3 +62,5 @@ python run.py "A todo app with users and tasks" -o out-glm      --model z-ai/glm
 ```
 
 Slugs were checked against OpenRouter's public model list (DeepSeek also lists a newer `deepseek/deepseek-v4-pro-0813`). The `web_search` tool still uses Anthropic's server-side search, so it needs an Anthropic key; the architect and backend agents do not use it.
+
+Options for credit-limited OpenRouter accounts: OpenRouter reserves credit for `max_tokens` up front, so a free-tier account (no purchased credits) gets HTTP 402 (`in_flight_budget_exhausted`) on large requests. Use `--max-tokens N` and `MAC_REASONING_EFFORT=low` (less hidden thinking before the answer). The backend agent writes many files and needs far more than a few thousand tokens, so a real run needs credits added at openrouter.ai/settings/credits.
