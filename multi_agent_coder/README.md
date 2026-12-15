@@ -23,3 +23,14 @@ Three tools for the upcoming PRD agent, each with a model-facing description and
 - `read`: line-numbered, paged reads, confined to the workspace (symlink-safe).
 - `write`: atomic whole-file write, `overwrite` flag, confined to the workspace.
 - `web_search`: Claude (`MAC_SEARCH_MODEL`, default `claude-opus-5-5`) with Anthropic's server-side `web_search_20260318` tool; returns a cited summary plus numbered sources; resumes on `pause_turn`.
+
+## Skills and the frontend agent
+
+Skills are vendored as git submodules in `vendor/`. First checkout needs:
+
+```bash
+git clone --recurse-submodules <repo>        # or, in an existing clone:
+git submodule update --init --recursive
+```
+
+`FrontendAgent` declares `required_skills = ("impeccable",)` ([pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache 2.0). `Agent.ask` injects the skill into the system prompt on every call, including retries: the SKILL.md, the mandatory `craft-floor` playbook, and the playbook for the chosen command (`FrontendAgent(llm, command="critique")`). If the submodule is missing the agent raises `SkillError` before calling the model. Only those playbooks are inlined (all 45 are ~400 KB); the skill's shell launcher is not available, and the prompt says so.

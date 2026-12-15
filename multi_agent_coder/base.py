@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from llm import LLM
+from skills import load_skill
 
 
 class AgentError(Exception):
@@ -29,6 +30,9 @@ class Agent(ABC):
 
     name = "agent"
     max_attempts = 3
+    # Skills (vendored submodules) that are injected into the system prompt on EVERY run.
+    required_skills: tuple[str, ...] = ()
+    skill_playbooks: tuple[str, ...] = ()  # extra playbooks to load for this run
 
     def __init__(self, llm: LLM):
         self.llm = llm
@@ -40,11 +44,18 @@ class Agent(ABC):
     @abstractmethod
     def parse(self, data: dict) -> Any: ...
 
+    def full_system_prompt(self) -> str:
+        # Loaded per call (not cached at import) and raises if a skill is missing:
+        # an agent must never run without the skills it requires.
+        skills = [load_skill(n).prompt(self.skill_playbooks) for n in self.required_skills]
+        return "\n\n".join([self.system_prompt, *skills])
+
     def ask(self, user_prompt: str) -> Any:
+        system = self.full_system_prompt()
         messages = [{"role": "user", "content": user_prompt}]
         last_err = ""
         for _ in range(self.max_attempts):
-            reply = self.llm.complete(self.system_prompt, messages)
+            reply = self.llm.complete(system, messages)
             try:
                 return self.parse(extract_json(reply))
             except (ValueError, KeyError, TypeError) as e:
