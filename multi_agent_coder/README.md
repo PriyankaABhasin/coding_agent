@@ -34,3 +34,8 @@ git submodule update --init --recursive
 ```
 
 `FrontendAgent` declares `required_skills = ("impeccable",)` ([pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache 2.0). `Agent.ask` injects the skill into the system prompt on every call, including retries: the SKILL.md, the mandatory `craft-floor` playbook, and the playbook for the chosen command (`FrontendAgent(llm, command="critique")`). If the submodule is missing the agent raises `SkillError` before calling the model. Only those playbooks are inlined (all 45 are ~400 KB); the skill's shell launcher is not available, and the prompt says so.
+
+## Orchestrator prompt and coder agent
+
+- `prompts/orchestrator.md`: prompt only (no code yet). Reads every PRD, classifies differences (agreement, complementary, duplicate, conflict, gap), resolves only by stated rules, escalates the rest, writes `prd/reconciled.md` and `prd/reconciliation-report.md`.
+- `agents/coder.py` + `codegen/`: reads PRDs and writes code as an **edit plan**, not whole files. Python edits (`upsert_symbol`, `delete_symbol`, `add_import`) locate code with the AST and splice exact lines, so comments and formatting elsewhere survive. The plan is applied in memory first, every `.py` result is re-parsed, and nothing is written unless all ops succeed; otherwise the exact error goes back to the model. The model is shown an AST outline of the existing code. PRD conflicts are reported in `unresolved` instead of guessed.
