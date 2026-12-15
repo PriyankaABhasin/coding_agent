@@ -50,3 +50,15 @@ git submodule update --init --recursive
 - If graphify is not installed the agents raise an error telling you to install it; they do not silently fall back.
 - The graph is written to `graphify-out/` in the indexed repo (git-ignored here); `.graphifyignore` excludes `vendor/`.
 - Optional: `graphify hook install` also rebuilds on commit, checkout and merge.
+
+## Models and OpenRouter
+
+`run.py --model <id>` picks the model. An id with a provider prefix goes through OpenRouter (`OPENROUTER_API_KEY`), a bare Claude id goes to Anthropic (`ANTHROPIC_API_KEY`):
+
+```bash
+export OPENROUTER_API_KEY=...        # PowerShell: $env:OPENROUTER_API_KEY = "..."
+python run.py "A todo app with users and tasks" -o out-deepseek --model deepseek/deepseek-v4-pro
+python run.py "A todo app with users and tasks" -o out-glm      --model z-ai/glm-5.3
+```
+
+Slugs were checked against OpenRouter's public model list (DeepSeek also lists a newer `deepseek/deepseek-v4-pro-0813`). The `web_search` tool still uses Anthropic's server-side search, so it needs an Anthropic key; the architect and backend agents do not use it.

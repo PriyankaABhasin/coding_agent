@@ -1,8 +1,12 @@
 """LLM access for all agents. One small interface so tests can swap in a fake."""
 from __future__ import annotations
 
+import json
 import os
-from typing import Protocol
+import time
+import urllib.error
+import urllib.request
+from typing import Callable, Protocol
 
 DEFAULT_MODEL = os.environ.get("MAC_MODEL", "claude-sonnet-5-5")
 
@@ -26,3 +30,69 @@ class AnthropicLLM:
             system=system, messages=messages,
         )
         return "".join(b.text for b in resp.content if b.type == "text")
+
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Slugs checked against OpenRouter's public model list.
+DEEPSEEK_V4_PRO = "deepseek/deepseek-v4-pro"
+GLM_5_3 = "z-ai/glm-5.3"
+
+
+class LLMError(Exception):
+    pass
+
+
+def _post(url: str, headers: dict, body: dict, timeout: int = 600) -> dict:
+    req = urllib.request.Request(url, json.dumps(body).encode(), headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:500]
+        raise LLMError(f"HTTP {e.code}: {detail}") from None
+    except urllib.error.URLError as e:
+        raise LLMError(f"network error: {e.reason}") from None
+
+
+class OpenRouterLLM:
+    """OpenAI-compatible chat completions via OpenRouter (any model slug, e.g. deepseek/deepseek-v4-pro).
+
+    The key is read from OPENROUTER_API_KEY, never from code or arguments."""
+
+    def __init__(self, model: str, max_tokens: int = 16000, post: Callable = _post, retries: int = 3):
+        key = os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            raise LLMError("OPENROUTER_API_KEY is not set")
+        self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        self.model, self.max_tokens, self._post, self.retries = model, max_tokens, post, retries
+
+    def complete(self, system: str, messages: list[dict]) -> str:
+        body = {"model": self.model, "max_tokens": self.max_tokens,
+                "messages": [{"role": "system", "content": system}, *messages]}
+        for attempt in range(self.retries):
+            try:
+                data = self._post(OPENROUTER_URL, self._headers, body)
+                break
+            except LLMError as e:
+                transient = any(str(e).startswith(f"HTTP {c}") for c in (429, 500, 502, 503, 504)) or "network" in str(e)
+                if not transient or attempt == self.retries - 1:
+                    raise
+                time.sleep(2 ** attempt)
+        if "error" in data:  # OpenRouter can return 200 with an error object
+            raise LLMError(f"{self.model}: {data['error']}")
+        try:
+            choice = data["choices"][0]
+            text = choice["message"].get("content") or ""
+        except (KeyError, IndexError, TypeError):
+            raise LLMError(f"{self.model}: unexpected response shape") from None
+        if choice.get("finish_reason") == "length":
+            raise LLMError(f"{self.model}: reply cut off at max_tokens={self.max_tokens}; raise it or shorten the task")
+        if not text.strip():
+            raise LLMError(f"{self.model}: empty reply")
+        return text
+
+
+def make_llm(model: str | None = None) -> LLM:
+    """Slugs with a provider prefix ('vendor/model') go through OpenRouter, bare names to Anthropic."""
+    model = model or DEFAULT_MODEL
+    return OpenRouterLLM(model) if "/" in model else AnthropicLLM(model)
