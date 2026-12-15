@@ -1,0 +1,4 @@
+anthropic
+pytest
+# Knowledge graph used by the `find` tool and the coder agent (PyPI name has two y's). Pinned: its CLI output is parsed as text.
+graphifyy==0.9.130

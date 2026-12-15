@@ -14,7 +14,6 @@ from codegen import ast_edit
 from codegen.ast_edit import EditError
 
 PY_OPS = {"upsert_symbol", "delete_symbol", "add_import"}
-SKIP_DIRS = {".git", "vendor", "__pycache__", "node_modules", ".venv", "venv", "out", ".pytest_cache"}
 
 
 def safe_path(path) -> str:
@@ -43,29 +42,6 @@ class Tree:
             return f.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             raise EditError(f"'{path}' is not a UTF-8 text file")
-
-    def py_files(self) -> list[str]:
-        out = []
-        for f in sorted(self.root.rglob("*.py")):
-            rel = f.relative_to(self.root)
-            if not (set(rel.parts[:-1]) & SKIP_DIRS) and not any(p.startswith(".") for p in rel.parts):
-                out.append(rel.as_posix())
-        return out
-
-    def outline(self, limit: int = 60_000) -> str:
-        parts, size = [], 0
-        for rel in self.py_files():
-            try:
-                o = ast_edit.outline(self.get(rel) or "")
-            except EditError:
-                o = "(unparseable)"
-            block = f"{rel}\n{o or '  (no functions or classes)'}\n"
-            size += len(block)
-            if size > limit:
-                parts.append("... outline truncated ...")
-                break
-            parts.append(block)
-        return "\n".join(parts) or "(no Python files yet)"
 
 
 def apply_ops(tree: Tree, ops: list) -> dict[str, str]:

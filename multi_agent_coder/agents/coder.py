@@ -14,11 +14,13 @@ from pathlib import Path
 from base import Agent
 from codegen.ast_edit import EditError
 from codegen.ops import Tree, apply_ops
+from codegraph import CodeGraph
 
 MAX_PRD_CHARS = 300_000
 
 SYSTEM = """You are a senior software engineer. Implement the product requirements in the PRDs you are given
-by editing the repository. You are shown the PRDs and an outline (signatures and line ranges) of the existing Python code.
+by editing the repository. You are shown the PRDs and an excerpt of the repository's knowledge graph (existing symbols and files with
+file:line locations, and how they relate: calls, imports, inherits). Relations tagged INFERRED are hints, not facts.
 
 Rules:
 - Build exactly what the PRDs require. Trace each piece of code to a requirement; do not add features.
@@ -28,7 +30,7 @@ Rules:
   use write_file only for new files, non-Python files, or when most of a file changes.
 - Match the style and structure of the existing code. Add imports with add_import, not inside symbol code.
 - Validate input, use parameterised SQL (no ORM unless the repo already uses one), never hard-code secrets.
-- You may reference only symbols that exist in the outline or that your own ops create.
+- You may reference only symbols that appear in the graph excerpt or that your own ops create.
 - Do not write tests unless a PRD requires them.
 
 Reply with ONE JSON object only:
@@ -62,8 +64,9 @@ class CoderAgent(Agent):
     name = "coder"
     system_prompt = SYSTEM
 
-    def __init__(self, llm):
+    def __init__(self, llm, graph: CodeGraph | None = None):
         super().__init__(llm)
+        self._graph_override = graph
         self._tree: Tree | None = None
 
     def parse(self, data: dict) -> CodeResult:
@@ -82,7 +85,11 @@ class CoderAgent(Agent):
 
     def implement(self, prd_dir: str | Path, repo_dir: str | Path) -> CodeResult:
         self._tree = Tree(repo_dir)
-        result = self.ask(f"{read_prds(prd_dir)}\n\n=== Existing code outline ===\n{self._tree.outline()}")
+        prds = read_prds(prd_dir)
+        graph = self._graph_override or CodeGraph(repo_dir)
+        # The graph is refreshed here if the repo changed since it was last built (greenfield repos have nothing to index).
+        existing = graph.context(prds) if graph.has_files() else "(empty repository)"
+        result = self.ask(f"{prds}\n\n=== Existing code (knowledge graph excerpt) ===\n{existing}")
         for rel, content in self._tree.changed.items():  # reached only if every op applied
             target = (self._tree.root / rel).resolve()
             if self._tree.root not in target.parents:

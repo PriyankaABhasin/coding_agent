@@ -20,6 +20,7 @@ python -m pytest tests                                     # offline, uses a fak
 Three tools for the upcoming PRD agent, each with a model-facing description and strict JSON schema. No harness yet:
 `default_registry(workspace).specs()` gives the schemas for the API, `.execute(name, input)` runs a call and returns a `ToolResult` (errors come back as results, never exceptions).
 
+- `find`: locate and understand code through the knowledge graph (`query`, `explain`, `callers`, `callees`, `affected`, `path`, `outline`).
 - `read`: line-numbered, paged reads, confined to the workspace (symlink-safe).
 - `write`: atomic whole-file write, `overwrite` flag, confined to the workspace.
 - `web_search`: Claude (`MAC_SEARCH_MODEL`, default `claude-opus-5-5`) with Anthropic's server-side `web_search_20260318` tool; returns a cited summary plus numbered sources; resumes on `pause_turn`.
@@ -38,4 +39,14 @@ git submodule update --init --recursive
 ## Orchestrator prompt and coder agent
 
 - `prompts/orchestrator.md`: prompt only (no code yet). Reads every PRD, classifies differences (agreement, complementary, duplicate, conflict, gap), resolves only by stated rules, escalates the rest, writes `prd/reconciled.md` and `prd/reconciliation-report.md`.
-- `agents/coder.py` + `codegen/`: reads PRDs and writes code as an **edit plan**, not whole files. Python edits (`upsert_symbol`, `delete_symbol`, `add_import`) locate code with the AST and splice exact lines, so comments and formatting elsewhere survive. The plan is applied in memory first, every `.py` result is re-parsed, and nothing is written unless all ops succeed; otherwise the exact error goes back to the model. The model is shown an AST outline of the existing code. PRD conflicts are reported in `unresolved` instead of guessed.
+- `agents/coder.py` + `codegen/`: reads PRDs and writes code as an **edit plan**, not whole files. Python edits (`upsert_symbol`, `delete_symbol`, `add_import`) locate code with the AST and splice exact lines, so comments and formatting elsewhere survive. The plan is applied in memory first, every `.py` result is re-parsed, and nothing is written unless all ops succeed; otherwise the exact error goes back to the model. The model is shown an excerpt of the repository knowledge graph (see below) instead of reading files blindly. PRD conflicts are reported in `unresolved` instead of guessed.
+
+## Knowledge graph (graphify)
+
+`codegraph.py` wraps [graphify](https://github.com/Graphify-Labs/graphify) (PyPI `graphifyy`, pinned in `requirements.txt`). It builds a graph of symbols, files, docs and their relations (calls, imports, inherits) from the tree-sitter AST: local, no LLM, no API key. It is a pip dependency rather than a submodule because it is an installable package; we use only its CLI.
+
+- **Runs whenever it is needed:** every graph query first compares a fingerprint of the repo's files (path, size, mtime) with the one stored at the last build and runs `graphify update` if they differ (incremental, ~1 s for small repos). Files written by the `write` tool or the coder are visible to the next query, deletions included. Nothing has to remember to rebuild.
+- **Replaces the old find mechanism:** the `find` tool (above) is the agents' way to locate code; the coder agent gets a graph excerpt for its PRDs in place of the former AST outline. AST editing (`codegen/ast_edit.py`) stays: it *changes* code, the graph *finds* it.
+- If graphify is not installed the agents raise an error telling you to install it; they do not silently fall back.
+- The graph is written to `graphify-out/` in the indexed repo (git-ignored here); `.graphifyignore` excludes `vendor/`.
+- Optional: `graphify hook install` also rebuilds on commit, checkout and merge.

@@ -27,7 +27,7 @@ def reg(tmp_path):
 
 def test_specs_have_descriptions_and_schemas(reg):
     specs = {s["name"]: s for s in reg.specs()}
-    assert set(specs) == {"read", "write", "web_search"}
+    assert set(specs) == {"find", "read", "write", "web_search"}
     for s in specs.values():
         assert len(s["description"]) > 80 and s["input_schema"]["additionalProperties"] is False
 

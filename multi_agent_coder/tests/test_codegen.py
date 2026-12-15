@@ -6,6 +6,7 @@ from agents.coder import CoderAgent
 from base import AgentError
 from codegen import ast_edit as ae
 from tests.test_agents import FakeLLM
+from tests.test_graph import FakeGraph
 
 SRC = '''"""Mod doc."""
 import os
@@ -85,12 +86,6 @@ def test_future_import_goes_first():
     assert out.index("__future__") < out.index("import os")
 
 
-def test_outline():
-    o = ae.outline(SRC)
-    assert "def f(x)  [L5-7]" in o or "def f(x)" in o
-    assert "class C" in o and "    def a(self)" in o
-
-
 # ---- agent ----
 
 def plan(*ops, **extra):
@@ -114,11 +109,11 @@ def test_agent_edits_via_ast_and_sends_prds_and_outline(dirs):
         {"op": "add_import", "path": "app.py", "statement": "import sys"},
         {"op": "write_file", "path": "static/x.html", "content": "<p>x</p>"},
         notes=["done"], unresolved=["a.md vs b.md tone"]))
-    res = CoderAgent(llm).implement(prd, repo)
+    res = CoderAgent(llm, FakeGraph()).implement(prd, repo)
     assert res.files == ["app.py", "static/x.html"] and res.unresolved == ["a.md vs b.md tone"]
     assert (repo / "app.py").read_text() == "import os\nimport sys\n\n\ndef greet(n):\n    return f'Hello {n}'\n"
     sent = llm.calls[0][0]["content"]
-    assert "=== PRD: a.md ===" in sent and "=== PRD: b.md ===" in sent and "def greet(n)" in sent
+    assert "=== PRD: a.md ===" in sent and "=== PRD: b.md ===" in sent and "GRAPH-EXCERPT" in sent and "knowledge graph" in sent
 
 
 def test_failed_op_feeds_back_and_nothing_partial_written(dirs):
@@ -127,7 +122,7 @@ def test_failed_op_feeds_back_and_nothing_partial_written(dirs):
                {"op": "delete_symbol", "path": "app.py", "symbol": "missing"})
     good = plan({"op": "write_file", "path": "ok.py", "content": "y = 2\n"})
     llm = FakeLLM(bad, good)
-    CoderAgent(llm).implement(prd, repo)
+    CoderAgent(llm, FakeGraph()).implement(prd, repo)
     assert "op 1 (delete_symbol)" in llm.calls[1][-1]["content"]
     assert not (repo / "new.py").exists() and (repo / "ok.py").exists()
 
@@ -136,7 +131,7 @@ def test_all_attempts_fail_writes_nothing(dirs):
     prd, repo = dirs
     bad = plan({"op": "write_file", "path": "n.py", "content": "def (:"})
     with pytest.raises(AgentError):
-        CoderAgent(FakeLLM(bad, bad, bad)).implement(prd, repo)
+        CoderAgent(FakeLLM(bad, bad, bad), FakeGraph()).implement(prd, repo)
     assert not (repo / "n.py").exists()
 
 
@@ -144,14 +139,14 @@ def test_all_attempts_fail_writes_nothing(dirs):
 def test_path_traversal_rejected(dirs, path):
     prd, repo = dirs
     with pytest.raises(AgentError):
-        CoderAgent(FakeLLM(*[plan({"op": "write_file", "path": path, "content": "x"})] * 3)).implement(prd, repo)
+        CoderAgent(FakeLLM(*[plan({"op": "write_file", "path": path, "content": "x"})] * 3), FakeGraph()).implement(prd, repo)
 
 
 def test_empty_plan_rejected_unless_unresolved(dirs):
     prd, repo = dirs
-    assert CoderAgent(FakeLLM(plan(unresolved=["conflict"]))).implement(prd, repo).files == []
+    assert CoderAgent(FakeLLM(plan(unresolved=["conflict"])), FakeGraph()).implement(prd, repo).files == []
     with pytest.raises(AgentError):
-        CoderAgent(FakeLLM(*[plan()] * 3)).implement(prd, repo)
+        CoderAgent(FakeLLM(*[plan()] * 3), FakeGraph()).implement(prd, repo)
 
 
 def test_ops_chain_on_same_file_and_missing_prds(dirs, tmp_path):
@@ -159,7 +154,7 @@ def test_ops_chain_on_same_file_and_missing_prds(dirs, tmp_path):
     llm = FakeLLM(plan(
         {"op": "upsert_symbol", "path": "m.py", "symbol": "K", "code": "class K:\n    pass\n"},
         {"op": "upsert_symbol", "path": "m.py", "symbol": "K.go", "code": "def go(self):\n    return 1\n"}))
-    CoderAgent(llm).implement(prd, repo)
+    CoderAgent(llm, FakeGraph()).implement(prd, repo)
     assert (repo / "m.py").read_text() == "class K:\n    pass\n\n    def go(self):\n        return 1\n"
     with pytest.raises(FileNotFoundError):
-        CoderAgent(FakeLLM()).implement(tmp_path / "none", repo)
+        CoderAgent(FakeLLM(), FakeGraph()).implement(tmp_path / "none", repo)

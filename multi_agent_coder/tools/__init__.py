@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 from tools.base import Tool, ToolError, ToolResult, Workspace
+from codegraph import CodeGraph
+from tools.find import make_find
 from tools.read import make_read
 from tools.web_search import make_web_search
 from tools.write import make_write
@@ -33,6 +35,7 @@ class ToolRegistry:
             return ToolResult(f"{name} failed: {type(e).__name__}: {e}", True)
 
 
-def default_registry(workspace: str, search_client: Any = None) -> ToolRegistry:
+def default_registry(workspace: str, search_client: Any = None, graph: CodeGraph | None = None) -> ToolRegistry:
     ws = Workspace(workspace)
-    return ToolRegistry([make_read(ws), make_write(ws), make_web_search(search_client)])
+    return ToolRegistry([make_find(graph or CodeGraph(ws.root)), make_read(ws), make_write(ws),
+                         make_web_search(search_client)])

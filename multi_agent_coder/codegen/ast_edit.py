@@ -53,31 +53,6 @@ def find_symbols(src: str) -> dict[str, list[Sym]]:
     return out
 
 
-def outline(src: str) -> str:
-    """Compact signature map of a module, for showing a model existing code."""
-    lines: list[str] = []
-
-    def doc(n):
-        d = ast.get_docstring(n)
-        return f"  # {d.splitlines()[0]}" if d else ""
-
-    def sig(n, pad):
-        if isinstance(n, ast.ClassDef):
-            bases = ", ".join(ast.unparse(b) for b in n.bases)
-            return f"{pad}class {n.name}({bases})" if bases else f"{pad}class {n.name}"
-        kw = "async def" if isinstance(n, ast.AsyncFunctionDef) else "def"
-        ret = f" -> {ast.unparse(n.returns)}" if n.returns else ""
-        return f"{pad}{kw} {n.name}({ast.unparse(n.args)}){ret}"
-
-    for n in _parse(src).body:
-        if isinstance(n, DEFS):
-            lines.append(f"{sig(n, '')}  [L{_sym(n.name, n).start}-{n.end_lineno}]{doc(n)}")
-            if isinstance(n, ast.ClassDef):
-                lines += [f"{sig(m, '    ')}  [L{_sym('', m).start}-{m.end_lineno}]{doc(m)}"
-                          for m in n.body if isinstance(m, DEFS)]
-    return "\n".join(lines)
-
-
 def _indent(code: str, n: int) -> str:
     """Indent code by n spaces without touching lines inside multi-line strings."""
     if not n:
