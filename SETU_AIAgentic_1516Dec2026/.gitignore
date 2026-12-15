@@ -1,0 +1,7 @@
+.env
+work/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+servers/pins.json

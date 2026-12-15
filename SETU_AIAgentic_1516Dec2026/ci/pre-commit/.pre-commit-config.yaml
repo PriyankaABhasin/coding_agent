@@ -1,0 +1,21 @@
+# Chapter 9, Topic 85: fast local checks before a commit exists. No model calls:
+# these run on every commit, offline, in about a second.
+# scripts/publish_target.py copies this into the TARGET repo. Install with:
+#   pip install pre-commit && pre-commit install
+#
+# - gitleaks scans only what is staged (--staged in its hook), so a secret is
+#   stopped before it reaches history, where it would have to be rotated (SEC-1).
+# - Bandit gets only the staged Python files (pre-commit passes them).
+# Hook versions are pinned; update them deliberately with `pre-commit autoupdate`.
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.9.4
+    hooks:
+      - id: bandit
+        args: ["-q", "--severity-level", "medium"]

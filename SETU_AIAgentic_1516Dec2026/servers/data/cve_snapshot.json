@@ -1,0 +1,41 @@
+{
+  "about": "Small offline snapshot of well-known Python package vulnerabilities, hand-picked for the course from public advisories. It is NOT complete: a package that is missing here may still be vulnerable. Ranges use OSV's style: affected from 'introduced' (inclusive) up to 'fixed' (exclusive).",
+  "vulnerabilities": [
+    {
+      "id": "CVE-2020-14343",
+      "package": "pyyaml",
+      "ranges": [{"introduced": "0", "fixed": "5.4"}],
+      "summary": "Arbitrary code execution when untrusted YAML is processed with full_load() or Loader=FullLoader. Incomplete fix for CVE-2020-1747."
+    },
+    {
+      "id": "CVE-2020-1747",
+      "package": "pyyaml",
+      "ranges": [{"introduced": "0", "fixed": "5.3.1"}],
+      "summary": "Arbitrary code execution when untrusted YAML is processed with full_load() or Loader=FullLoader."
+    },
+    {
+      "id": "CVE-2018-18074",
+      "package": "requests",
+      "ranges": [{"introduced": "0", "fixed": "2.20.0"}],
+      "summary": "The Authorization header is sent on to an http:// URL after a same-host https-to-http redirect, exposing credentials."
+    },
+    {
+      "id": "CVE-2019-10906",
+      "package": "jinja2",
+      "ranges": [{"introduced": "0", "fixed": "2.10.1"}],
+      "summary": "Sandbox escape through str.format_map in the sandboxed environment."
+    },
+    {
+      "id": "CVE-2023-30861",
+      "package": "flask",
+      "ranges": [{"introduced": "0", "fixed": "2.2.5"}, {"introduced": "2.3.0", "fixed": "2.3.2"}],
+      "summary": "Behind a caching proxy, a response that sets the permanent session cookie can be cached and served to other clients, because Vary: Cookie is missing."
+    },
+    {
+      "id": "CVE-2022-22817",
+      "package": "pillow",
+      "ranges": [{"introduced": "0", "fixed": "9.0.0"}],
+      "summary": "PIL.ImageMath.eval evaluates arbitrary Python expressions, allowing code execution."
+    }
+  ]
+}

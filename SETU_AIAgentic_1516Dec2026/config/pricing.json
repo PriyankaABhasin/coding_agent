@@ -1,0 +1,9 @@
+{
+  "_comment": "Fill these in from your model provider's pricing page; the course never hard-codes prices. Replace each key with the exact model name you set in REVIEW_MODEL, PLANNER_MODEL or VERIFIER_MODEL (add or remove entries as needed). Prices are per million tokens, in the currency below. While a price is null, scripts/cost_report.py shows token counts and 'price missing' for that model.",
+  "currency": "USD",
+  "models": {
+    "<your REVIEW_MODEL>": {"input_per_million": null, "output_per_million": null},
+    "<your PLANNER_MODEL>": {"input_per_million": null, "output_per_million": null},
+    "<your VERIFIER_MODEL>": {"input_per_million": null, "output_per_million": null}
+  }
+}

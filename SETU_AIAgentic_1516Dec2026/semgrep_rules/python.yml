@@ -1,0 +1,47 @@
+# Chapter 5, Topic 51: local Semgrep rules for the review signals.
+# Used only if semgrep is installed, and only from this folder: the review
+# never asks Semgrep for registry rules, so it never touches the network.
+rules:
+  - id: sql-built-with-fstring
+    languages: [python]
+    severity: ERROR
+    message: SQL statement built with an f-string; pass values as parameters.
+    metadata: {cwe: "CWE-89"}
+    pattern-either:
+      - pattern: $DB.execute(f"...", ...)
+      - pattern: |
+          $SQL = f"..."
+          ...
+          $DB.execute($SQL, ...)
+
+  - id: pickle-loads
+    languages: [python]
+    severity: ERROR
+    message: pickle.loads runs code from its input; never unpickle data a client can change.
+    metadata: {cwe: "CWE-502"}
+    pattern: pickle.loads(...)
+
+  - id: yaml-full-loader
+    languages: [python]
+    severity: ERROR
+    message: yaml.load with FullLoader can build arbitrary objects (PyYAML < 5.4); use yaml.safe_load.
+    metadata: {cwe: "CWE-502"}
+    pattern: yaml.load(..., Loader=yaml.FullLoader)
+
+  - id: subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: Command run through a shell; pass a list of arguments without shell=True.
+    metadata: {cwe: "CWE-78"}
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: exists-then-open
+    languages: [python]
+    severity: WARNING
+    message: The file is checked with os.path.exists and opened later; it can change in between.
+    metadata: {cwe: "CWE-367"}
+    pattern: |
+      if os.path.exists($PATH):
+          ...
+      ...
+      open($PATH, ...)

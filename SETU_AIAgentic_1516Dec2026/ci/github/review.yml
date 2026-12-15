@@ -1,0 +1,122 @@
+# Chapter 9, Topics 81-83: AI security review of pull requests and release tags.
+# scripts/publish_target.py copies this into the TARGET repo as
+# .github/workflows/review.yml. It reviews that repo, never the course repo.
+#
+# Why the "pull_request" trigger, and never its "_target" variant (the trigger
+# that runs a PR's workflow in the context of the BASE repository):
+#   that variant runs with the base repository's secrets and a token that can
+#   write, even for a pull request from a fork. This job feeds the pull
+#   request's own code to a model and runs scanners on it: the code is
+#   untrusted input. A malicious PR could steer such a job (prompt injection,
+#   a poisoned config) while it holds ANTHROPIC_API_KEY and a write token.
+#   Under plain "pull_request", a fork's PR gets no secrets and a read-only
+#   token, so the worst it can do is fail its own review. Same-repository PRs
+#   (the course's seed branches) get the secrets they need.
+
+name: security-review
+
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  push:
+    tags:
+      - "v*"
+
+# Only what the job needs; everything else is denied.
+permissions:
+  contents: read          # read the code
+  pull-requests: write    # the PR comment
+  checks: write           # the check run with annotations
+  security-events: write  # SARIF upload to code scanning
+
+# One review per PR at a time: a new push cancels the review of the old head.
+concurrency:
+  group: security-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  COURSE_REPO: swapravo/agentic_ai_and_security   # the reviewer's source
+  COURSE_REF: ch9                                  # pinned tag: upgrade on purpose, not by accident
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      pgvector:  # Chapter 8's knowledge base, rebuilt for each job; throwaway credentials
+        image: pgvector/pgvector:0.8.7-pg17-bookworm
+        env:
+          POSTGRES_USER: kb
+          POSTGRES_DB: kb
+          POSTGRES_PASSWORD: kb-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kb -d kb" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - name: Check out the code under review (full history, for the merge base and tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the reviewer at its pinned tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.COURSE_REPO }}
+          ref: ${{ env.COURSE_REF }}
+          path: reviewer
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: reviewer/requirements.lock
+
+      - name: Install the reviewer (locked dependencies)
+        working-directory: reviewer
+        run: pip install --require-hashes -r requirements.lock
+
+      - name: Cache the embedding model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2
+
+      - name: Load the compliance knowledge base
+        working-directory: reviewer
+        env:
+          DATABASE_URL: postgresql://kb:kb-ci-only@localhost:5432/kb
+        run: python -m reviewer.kb.ingest kb/sources
+
+      - name: Review and gate
+        working-directory: reviewer
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}             # empty means anthropic
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+          PLANNER_MODEL: ${{ vars.PLANNER_MODEL }}
+          VERIFIER_MODEL: ${{ vars.VERIFIER_MODEL }}
+          DATABASE_URL: postgresql://kb:kb-ci-only@localhost:5432/kb
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m reviewer.ci.run --repo "$GITHUB_WORKSPACE/target" --out-dir "$GITHUB_WORKSPACE/work"
+
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          sarif_file: work/report.sarif
+          checkout_path: target
+          category: agentic-review
+
+      - name: Keep the full report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: review-report
+          path: work/report.json
+          retention-days: 30   # RET-1: reports are kept no longer than traces

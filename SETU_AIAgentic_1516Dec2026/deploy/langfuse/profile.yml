@@ -1,0 +1,10 @@
+# Chapter 9: puts Chapter 6's Langfuse services behind the "langfuse" profile
+# when deploy/docker-compose.yml includes them. Standalone use of
+# deploy/langfuse/docker-compose.yml (Chapter 6) is unchanged.
+services:
+  langfuse-worker: {profiles: [langfuse]}
+  langfuse-web: {profiles: [langfuse]}
+  clickhouse: {profiles: [langfuse]}
+  minio: {profiles: [langfuse]}
+  redis: {profiles: [langfuse]}
+  postgres: {profiles: [langfuse]}

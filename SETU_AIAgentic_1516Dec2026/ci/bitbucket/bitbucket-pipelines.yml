@@ -1,0 +1,48 @@
+# Chapter 9, Topics 81-83: AI security review in Bitbucket Pipelines.
+# scripts/publish_target.py copies this into the TARGET repo as
+# bitbucket-pipelines.yml. It reviews that repo, never the course repo.
+#
+# Repository settings (see the steps publish_target.py prints):
+#   ANTHROPIC_API_KEY       secured repository variable
+#   (or LLM_PROVIDER=openrouter and OPENROUTER_API_KEY, secured, instead)
+#   REVIEW_MODEL, PLANNER_MODEL, VERIFIER_MODEL   repository variables
+#   BITBUCKET_ACCESS_TOKEN  secured; a repository access token with
+#                           pull request write scope, for the PR comment only.
+#                           Code Insights needs no token: the pipeline proxy
+#                           at localhost:29418 authenticates those calls.
+
+image:
+  name: ghcr.io/swapravo/agentic-reviewer:ch9   # the course image (Dockerfile), pinned to a tag
+
+definitions:
+  services:
+    pgvector:  # Chapter 8's knowledge base, rebuilt for each step; throwaway credentials
+      image: pgvector/pgvector:0.8.7-pg17-bookworm
+      variables:
+        POSTGRES_USER: kb
+        POSTGRES_DB: kb
+        POSTGRES_PASSWORD: kb-ci-only
+  steps:
+    - step: &review
+        name: AI security review
+        clone:
+          depth: full            # the merge base and the previous tag need history
+        services:
+          - pgvector
+        max-time: 30
+        script:
+          - export DATABASE_URL=postgresql://kb:kb-ci-only@localhost:5432/kb
+          - git config --global --add safe.directory "$BITBUCKET_CLONE_DIR"
+          - cd /app && python -m reviewer.kb.ingest kb/sources
+          - cd /app && python -m reviewer.ci.run --repo "$BITBUCKET_CLONE_DIR" --out-dir "$BITBUCKET_CLONE_DIR/work"
+        artifacts:
+          - work/report.json
+          - work/report.sarif
+
+pipelines:
+  pull-requests:
+    '**':
+      - step: *review
+  tags:
+    'v*':
+      - step: *review

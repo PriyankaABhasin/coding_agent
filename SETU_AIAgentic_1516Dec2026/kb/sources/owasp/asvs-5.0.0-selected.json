@@ -1,0 +1,553 @@
+{
+  "requirements": [
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.1",
+      "req_description": "Verify that output encoding for an HTTP response, HTML document, or XML document is relevant for the context required, such as encoding the relevant characters for HTML elements, HTML attributes, HTML comments, CSS, or HTTP header fields, to avoid changing the message or document structure.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.2",
+      "req_description": "Verify that when dynamically building URLs, untrusted data is encoded according to its context (e.g., URL encoding or base64url encoding for query or path parameters). Ensure that only safe URL protocols are permitted (e.g., disallow javascript: or data:).",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.3",
+      "req_description": "Verify that output encoding or escaping is used when dynamically building JavaScript content (including JSON), to avoid changing the message or document structure (to avoid JavaScript and JSON injection).",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.4",
+      "req_description": "Verify that data selection or database queries (e.g., SQL, HQL, NoSQL, Cypher) use parameterized queries, ORMs, entity frameworks, or are otherwise protected from SQL Injection and other database injection attacks. This is also relevant when writing stored procedures.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.5",
+      "req_description": "Verify that the application protects against OS command injection and that operating system calls use parameterized OS queries or use contextual command line output encoding.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.6",
+      "req_description": "Verify that the application protects against LDAP injection vulnerabilities, or that specific security controls to prevent LDAP injection have been implemented.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.7",
+      "req_description": "Verify that the application is protected against XPath injection attacks by using query parameterization or precompiled queries.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.8",
+      "req_description": "Verify that LaTeX processors are configured securely (such as not using the \"--shell-escape\" flag) and an allowlist of commands is used to prevent LaTeX injection attacks.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.9",
+      "req_description": "Verify that the application escapes special characters in regular expressions (typically using a backslash) to prevent them from being misinterpreted as metacharacters.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.2",
+      "section_name": "Injection Prevention",
+      "req_id": "V1.2.10",
+      "req_description": "Verify that the application is protected against CSV and Formula Injection. The application must follow the escaping rules defined in RFC 4180 sections 2.6 and 2.7 when exporting CSV content. Additionally, when exporting to CSV or other spreadsheet formats (such as XLS, XLSX, or ODF), special characters (including '=', '+', '-', '@', '\\t' (tab), and '\\0' (null character)) must be escaped with a single quote if they appear as the first character in a field value.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.5",
+      "section_name": "Safe Deserialization",
+      "req_id": "V1.5.1",
+      "req_description": "Verify that the application configures XML parsers to use a restrictive configuration and that unsafe features such as resolving external entities are disabled to prevent XML eXternal Entity (XXE) attacks.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.5",
+      "section_name": "Safe Deserialization",
+      "req_id": "V1.5.2",
+      "req_description": "Verify that deserialization of untrusted data enforces safe input handling, such as using an allowlist of object types or restricting client-defined object types, to prevent deserialization attacks. Deserialization mechanisms that are explicitly defined as insecure must not be used with untrusted input.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V1",
+      "chapter_name": "Encoding and Sanitization",
+      "section_id": "V1.5",
+      "section_name": "Safe Deserialization",
+      "req_id": "V1.5.3",
+      "req_description": "Verify that different parsers used in the application for the same data type (e.g., JSON parsers, XML parsers, URL parsers), perform parsing in a consistent way and use the same character encoding mechanism to avoid issues such as JSON Interoperability vulnerabilities or different URI or file parsing behavior being exploited in Remote File Inclusion (RFI) or Server-side Request Forgery (SSRF) attacks.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V3",
+      "chapter_name": "Web Frontend Security",
+      "section_id": "V3.3",
+      "section_name": "Cookie Setup",
+      "req_id": "V3.3.1",
+      "req_description": "Verify that cookies have the 'Secure' attribute set, and if the '\\__Host-' prefix is not used for the cookie name, the '__Secure-' prefix must be used for the cookie name.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V3",
+      "chapter_name": "Web Frontend Security",
+      "section_id": "V3.3",
+      "section_name": "Cookie Setup",
+      "req_id": "V3.3.2",
+      "req_description": "Verify that each cookie's 'SameSite' attribute value is set according to the purpose of the cookie, to limit exposure to user interface redress attacks and browser-based request forgery attacks, commonly known as cross-site request forgery (CSRF).",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V3",
+      "chapter_name": "Web Frontend Security",
+      "section_id": "V3.3",
+      "section_name": "Cookie Setup",
+      "req_id": "V3.3.3",
+      "req_description": "Verify that cookies have the '__Host-' prefix for the cookie name unless they are explicitly designed to be shared with other hosts.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V3",
+      "chapter_name": "Web Frontend Security",
+      "section_id": "V3.3",
+      "section_name": "Cookie Setup",
+      "req_id": "V3.3.4",
+      "req_description": "Verify that if the value of a cookie is not meant to be accessible to client-side scripts (such as a session token), the cookie must have the 'HttpOnly' attribute set and the same value (e. g. session token) must only be transferred to the client via the 'Set-Cookie' header field.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V3",
+      "chapter_name": "Web Frontend Security",
+      "section_id": "V3.3",
+      "section_name": "Cookie Setup",
+      "req_id": "V3.3.5",
+      "req_description": "Verify that when the application writes a cookie, the cookie name and value length combined are not over 4096 bytes. Overly large cookies will not be stored by the browser and therefore not sent with requests, preventing the user from using application functionality which relies on that cookie.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.2",
+      "section_name": "General Authorization Design",
+      "req_id": "V8.2.1",
+      "req_description": "Verify that the application ensures that function-level access is restricted to consumers with explicit permissions.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.2",
+      "section_name": "General Authorization Design",
+      "req_id": "V8.2.2",
+      "req_description": "Verify that the application ensures that data-specific access is restricted to consumers with explicit permissions to specific data items to mitigate insecure direct object reference (IDOR) and broken object level authorization (BOLA).",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.2",
+      "section_name": "General Authorization Design",
+      "req_id": "V8.2.3",
+      "req_description": "Verify that the application ensures that field-level access is restricted to consumers with explicit permissions to specific fields to mitigate broken object property level authorization (BOPLA).",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.2",
+      "section_name": "General Authorization Design",
+      "req_id": "V8.2.4",
+      "req_description": "Verify that adaptive security controls based on a consumer's environmental and contextual attributes (such as time of day, location, IP address, or device) are implemented for authentication and authorization decisions, as defined in the application's documentation. These controls must be applied when the consumer tries to start a new session and also during an existing session.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.3",
+      "section_name": "Operation Level Authorization",
+      "req_id": "V8.3.1",
+      "req_description": "Verify that the application enforces authorization rules at a trusted service layer and doesn't rely on controls that an untrusted consumer could manipulate, such as client-side JavaScript.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.3",
+      "section_name": "Operation Level Authorization",
+      "req_id": "V8.3.2",
+      "req_description": "Verify that changes to values on which authorization decisions are made are applied immediately. Where changes cannot be applied immediately, (such as when relying on data in self-contained tokens), there must be mitigating controls to alert when a consumer performs an action when they are no longer authorized to do so and revert the change. Note that this alternative would not mitigate information leakage.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V8",
+      "chapter_name": "Authorization",
+      "section_id": "V8.3",
+      "section_name": "Operation Level Authorization",
+      "req_id": "V8.3.3",
+      "req_description": "Verify that access to an object is based on the originating subject's (e.g. consumer's) permissions, not on the permissions of any intermediary or service acting on their behalf. For example, if a consumer calls a web service using a self-contained token for authentication, and the service then requests data from a different service, the second service will use the consumer's token, rather than a machine-to-machine token from the first service, to make permission decisions.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.3",
+      "section_name": "Secret Management",
+      "req_id": "V13.3.1",
+      "req_description": "Verify that a secrets management solution, such as a key vault, is used to securely create, store, control access to, and destroy backend secrets. These could include passwords, key material, integrations with databases and third-party systems, keys and seeds for time-based tokens, other internal secrets, and API keys. Secrets must not be included in application source code or included in build artifacts. For an L3 application, this must involve a hardware-backed solution such as an HSM.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.3",
+      "section_name": "Secret Management",
+      "req_id": "V13.3.2",
+      "req_description": "Verify that access to secret assets adheres to the principle of least privilege.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.3",
+      "section_name": "Secret Management",
+      "req_id": "V13.3.3",
+      "req_description": "Verify that all cryptographic operations are performed using an isolated security module (such as a vault or hardware security module) to securely manage and protect key material from exposure outside of the security module.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.3",
+      "section_name": "Secret Management",
+      "req_id": "V13.3.4",
+      "req_description": "Verify that secrets are configured to expire and be rotated based on the application's documentation.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.1",
+      "req_description": "Verify that the application is deployed either without any source control metadata, including the .git or .svn folders, or in a way that these folders are inaccessible both externally and to the application itself.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.2",
+      "req_description": "Verify that debug modes are disabled for all components in production environments to prevent exposure of debugging features and information leakage.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.3",
+      "req_description": "Verify that web servers do not expose directory listings to clients unless explicitly intended.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.4",
+      "req_description": "Verify that using the HTTP TRACE method is not supported in production environments, to avoid potential information leakage.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.5",
+      "req_description": "Verify that documentation (such as for internal APIs) and monitoring endpoints are not exposed unless explicitly intended.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.6",
+      "req_description": "Verify that the application does not expose detailed version information of backend components.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V13",
+      "chapter_name": "Configuration",
+      "section_id": "V13.4",
+      "section_name": "Unintended Information Leakage",
+      "req_id": "V13.4.7",
+      "req_description": "Verify that the web tier is configured to only serve files with specific file extensions to prevent unintentional information, configuration, and source code leakage.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.1",
+      "section_name": "Data Protection Documentation",
+      "req_id": "V14.1.1",
+      "req_description": "Verify that all sensitive data created and processed by the application has been identified and classified into protection levels. This includes data that is only encoded and therefore easily decoded, such as Base64 strings or the plaintext payload inside a JWT. Protection levels need to take into account any data protection and privacy regulations and standards which the application is required to comply with.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.1",
+      "section_name": "Data Protection Documentation",
+      "req_id": "V14.1.2",
+      "req_description": "Verify that all sensitive data protection levels have a documented set of protection requirements. This must include (but not be limited to) requirements related to general encryption, integrity verification, retention, how the data is to be logged, access controls around sensitive data in logs, database-level encryption, privacy and privacy-enhancing technologies to be used, and other confidentiality requirements.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.1",
+      "req_description": "Verify that sensitive data is only sent to the server in the HTTP message body or header fields, and that the URL and query string do not contain sensitive information, such as an API key or session token.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.2",
+      "req_description": "Verify that the application prevents sensitive data from being cached in server components, such as load balancers and application caches, or ensures that the data is securely purged after use.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.3",
+      "req_description": "Verify that defined sensitive data is not sent to untrusted parties (e.g., user trackers) to prevent unwanted collection of data outside of the application's control.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.4",
+      "req_description": "Verify that controls around sensitive data related to encryption, integrity verification, retention, how the data is to be logged, access controls around sensitive data in logs, privacy and privacy-enhancing technologies, are implemented as defined in the documentation for the specific data's protection level.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.5",
+      "req_description": "Verify that caching mechanisms are configured to only cache responses which have the expected content type for that resource and do not contain sensitive, dynamic content. The web server should return a 404 or 302 response when a non-existent file is accessed rather than returning a different, valid file. This should prevent Web Cache Deception attacks.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.6",
+      "req_description": "Verify that the application only returns the minimum required sensitive data for the application's functionality. For example, only returning some of the digits of a credit card number and not the full number. If the complete data is required, it should be masked in the user interface unless the user specifically views it.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.7",
+      "req_description": "Verify that sensitive information is subject to data retention classification, ensuring that outdated or unnecessary data is deleted automatically, on a defined schedule, or as the situation requires.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.2",
+      "section_name": "General Data Protection",
+      "req_id": "V14.2.8",
+      "req_description": "Verify that sensitive information is removed from the metadata of user-submitted files unless storage is consented to by the user.",
+      "L": "3"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.3",
+      "section_name": "Client-side Data Protection",
+      "req_id": "V14.3.1",
+      "req_description": "Verify that authenticated data is cleared from client storage, such as the browser DOM, after the client or session is terminated. The 'Clear-Site-Data' HTTP response header field may be able to help with this but the client-side should also be able to clear up if the server connection is not available when the session is terminated.",
+      "L": "1"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.3",
+      "section_name": "Client-side Data Protection",
+      "req_id": "V14.3.2",
+      "req_description": "Verify that the application sets sufficient anti-caching HTTP response header fields (i.e., Cache-Control: no-store) so that sensitive data is not cached in browsers.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V14",
+      "chapter_name": "Data Protection",
+      "section_id": "V14.3",
+      "section_name": "Client-side Data Protection",
+      "req_id": "V14.3.3",
+      "req_description": "Verify that data stored in browser storage (such as localStorage, sessionStorage, IndexedDB, or cookies) does not contain sensitive data, with the exception of session tokens.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.2",
+      "section_name": "General Logging",
+      "req_id": "V16.2.1",
+      "req_description": "Verify that each log entry includes necessary metadata (such as when, where, who, what) that would allow for a detailed investigation of the timeline when an event happens.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.2",
+      "section_name": "General Logging",
+      "req_id": "V16.2.2",
+      "req_description": "Verify that time sources for all logging components are synchronized, and that timestamps in security event metadata use UTC or include an explicit time zone offset. UTC is recommended to ensure consistency across distributed systems and to prevent confusion during daylight saving time transitions.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.2",
+      "section_name": "General Logging",
+      "req_id": "V16.2.3",
+      "req_description": "Verify that the application only stores or broadcasts logs to the files and services that are documented in the log inventory.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.2",
+      "section_name": "General Logging",
+      "req_id": "V16.2.4",
+      "req_description": "Verify that logs can be read and correlated by the log processor that is in use, preferably by using a common logging format.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.2",
+      "section_name": "General Logging",
+      "req_id": "V16.2.5",
+      "req_description": "Verify that when logging sensitive data, the application enforces logging based on the data's protection level. For example, it may not be allowed to log certain data, such as credentials or payment details. Other data, such as session tokens, may only be logged by being hashed or masked, either in full or partially.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.3",
+      "section_name": "Security Events",
+      "req_id": "V16.3.1",
+      "req_description": "Verify that all authentication operations are logged, including successful and unsuccessful attempts. Additional metadata, such as the type of authentication or factors used, should also be collected.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.3",
+      "section_name": "Security Events",
+      "req_id": "V16.3.2",
+      "req_description": "Verify that failed authorization attempts are logged. For L3, this must include logging all authorization decisions, including logging when sensitive data is accessed (without logging the sensitive data itself).",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.3",
+      "section_name": "Security Events",
+      "req_id": "V16.3.3",
+      "req_description": "Verify that the application logs the security events that are defined in the documentation and also logs attempts to bypass the security controls, such as input validation, business logic, and anti-automation.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.3",
+      "section_name": "Security Events",
+      "req_id": "V16.3.4",
+      "req_description": "Verify that the application logs unexpected errors and security control failures such as backend TLS failures.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.4",
+      "section_name": "Log Protection",
+      "req_id": "V16.4.1",
+      "req_description": "Verify that all logging components appropriately encode data to prevent log injection.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.4",
+      "section_name": "Log Protection",
+      "req_id": "V16.4.2",
+      "req_description": "Verify that logs are protected from unauthorized access and cannot be modified.",
+      "L": "2"
+    },
+    {
+      "chapter_id": "V16",
+      "chapter_name": "Security Logging and Error Handling",
+      "section_id": "V16.4",
+      "section_name": "Log Protection",
+      "req_id": "V16.4.3",
+      "req_description": "Verify that logs are securely transmitted to a logically separate system for analysis, detection, alerting, and escalation. The aim is to ensure that if the application is breached, the logs are not compromised.",
+      "L": "2"
+    }
+  ]
+}

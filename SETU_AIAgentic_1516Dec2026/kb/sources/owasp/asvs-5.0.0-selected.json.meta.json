@@ -1,0 +1,7 @@
+{
+  "source_url": "https://github.com/OWASP/ASVS/releases/download/v5.0.0_release/OWASP_Application_Security_Verification_Standard_5.0.0_en.flat.json",
+  "retrieved": "2026-12-06",
+  "version": "ASVS 5.0.0",
+  "licence": "CC BY-SA 4.0",
+  "attribution": "OWASP Application Security Verification Standard 5.0.0, OWASP Foundation, https://owasp.org/www-project-application-security-verification-standard/. Changes: only selected sections kept. Derived chunks are shared under CC BY-SA 4.0."
+}

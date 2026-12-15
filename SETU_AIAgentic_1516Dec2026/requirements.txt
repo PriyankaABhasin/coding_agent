@@ -1,0 +1,23 @@
+anthropic
+pydantic>=2
+python-dotenv
+pytest
+flask
+temporalio
+mcp>=2.3,<3
+bandit
+pyyaml
+packaging
+tree-sitter==0.27.0
+tree-sitter-python==0.25.0
+jsonschema
+opentelemetry-sdk>=1.40,<2
+opentelemetry-exporter-otlp-proto-http>=1.40,<2
+# Chapter 7: redaction. spaCy's medium English model (about 33 MB; Presidio's
+# default, en_core_web_lg, is about 400 MB), pinned to the release for spaCy 3.8.
+presidio-analyzer>=2.2.360,<3
+presidio-anonymizer>=2.2.360,<3
+en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl
+# Chapter 8: local embeddings (pulls in PyTorch) and Postgres with pgvector.
+sentence-transformers>=5,<6
+psycopg[binary]>=3.2,<4

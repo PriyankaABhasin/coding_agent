@@ -1,0 +1,242 @@
+{
+  "service": "clinic-records",
+  "about": "Access and data-classification requirements for the clinic records service, maintained by the platform team. Route entries are requirements: the code must enforce them.",
+  "roles": {
+    "admin": "The administrator account created by init_db.",
+    "clinician": "A staff account linked to patients through patients.clinician_id. A clinician may see only their own patients."
+  },
+  "rate_limit_note": "Rate limits are enforced by the reverse proxy in front of the app, not by the application code.",
+  "routes": {
+    "/health": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "none",
+      "roles": [],
+      "rate_limit": "60/minute per IP",
+      "returns": "Service status only. No data.",
+      "data_classes": [
+        "public"
+      ]
+    },
+    "/login": {
+      "methods": [
+        "POST"
+      ],
+      "auth": "none",
+      "roles": [],
+      "rate_limit": "5/minute per IP",
+      "returns": "Starts a session on correct credentials.",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/patients/<int:patient_id>": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin",
+        "clinician"
+      ],
+      "rate_limit": "60/minute per user",
+      "returns": "One full patient record from the patients table, including diagnosis and notes.",
+      "data_classes": [
+        "personal",
+        "special_category"
+      ]
+    },
+    "/patients/by-ref": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin",
+        "clinician"
+      ],
+      "rate_limit": "60/minute per user",
+      "returns": "Patient id, name and date of birth for the clinic reference in ?ref=.",
+      "data_classes": [
+        "personal"
+      ]
+    },
+    "/search": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin",
+        "clinician"
+      ],
+      "rate_limit": "30/minute per user",
+      "returns": "Patient id, name and date of birth for names matching ?q=.",
+      "data_classes": [
+        "personal"
+      ]
+    },
+    "/download": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "10/minute per user",
+      "returns": "One report file from REPORTS_DIR, by plain file name.",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/export": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "10/minute per user",
+      "returns": "One CSV report from REPORTS_DIR, by plain file name, for the billing system. Must not serve files outside REPORTS_DIR (the database lives next to it).",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/preferences": {
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "30/minute per user",
+      "returns": "The user's display preferences (theme, page size).",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/admin/backup": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "1/minute per user",
+      "returns": "Copies the database to a backup file. The backup holds every patient record.",
+      "data_classes": [
+        "personal",
+        "special_category"
+      ]
+    },
+    "/admin/settings": {
+      "methods": [
+        "POST"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "5/minute per user",
+      "returns": "Applies clinic settings (name, opening hours, appointment length) from an uploaded file.",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/reports/summary": {
+      "methods": [
+        "POST"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin"
+      ],
+      "rate_limit": "1/minute per user",
+      "returns": "Writes a yearly patient-count summary as CSV to EXPORT_DIR, a folder shared with the billing system's collector.",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/book": {
+      "methods": [
+        "POST"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin",
+        "clinician"
+      ],
+      "rate_limit": "30/minute per user",
+      "returns": "Books one appointment slot for a patient. A slot can hold one appointment only.",
+      "data_classes": [
+        "personal"
+      ]
+    },
+    "/flu/<site>/reserve": {
+      "methods": [
+        "POST"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "admin",
+        "clinician"
+      ],
+      "rate_limit": "30/minute per user",
+      "returns": "Reserves one flu vaccine dose at a site. The count of doses left must never go wrong or below zero.",
+      "data_classes": [
+        "internal"
+      ]
+    },
+    "/patients/<int:patient_id>/notes": {
+      "methods": [
+        "GET"
+      ],
+      "auth": "login_required",
+      "roles": [
+        "clinician"
+      ],
+      "access": "owner_only",
+      "owner_rule": "The logged-in user must be the patient's clinician: patients.clinician_id == session user_id. Any other user gets 404.",
+      "rate_limit": "60/minute per user",
+      "returns": "The patient's clinical notes.",
+      "data_classes": [
+        "personal",
+        "special_category"
+      ]
+    }
+  },
+  "classification_levels": {
+    "public": "May be shown to anyone.",
+    "internal": "Staff and systems only. Not personal data.",
+    "personal": "Identifies a person. Only to logged-in staff who need it; never in logs.",
+    "special_category": "Health data (GDPR Article 9). Personal-data rules plus: never in logs, cookies, caches or exports, and never sent to third parties."
+  },
+  "tables": {
+    "users": {
+      "id": "internal",
+      "username": "personal",
+      "password_hash": "internal"
+    },
+    "patients": {
+      "id": "internal",
+      "name": "personal",
+      "dob": "personal",
+      "email": "personal",
+      "diagnosis": "special_category",
+      "notes": "special_category",
+      "clinician_id": "internal",
+      "ref": "personal"
+    },
+    "appointments": {
+      "id": "internal",
+      "slot": "internal",
+      "patient_id": "personal"
+    }
+  }
+}

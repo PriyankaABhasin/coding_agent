@@ -1,0 +1,14 @@
+# Chapter 9: only what the image needs; never secrets or local state.
+.git
+.venv
+.pytest_cache
+**/__pycache__
+**/*.pyc
+.env
+**/.env
+work
+tests
+demos
+docs
+deploy
+ci

@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SARIF 2.1.0: the subset this course writes (course-authored, NOT the official OASIS schema)",
+  "description": "Checks the required structure of the SARIF the reviewer emits: version, one or more runs, a tool driver with named rules, and results with a rule, a level, a message and a physical location. The official schema (sarif-schema-2.1.0.json, OASIS) is much larger and checks far more.",
+  "type": "object",
+  "required": ["version", "runs"],
+  "properties": {
+    "version": {"const": "2.1.0"},
+    "$schema": {"type": "string"},
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["tool", "results"],
+        "properties": {
+          "tool": {
+            "type": "object",
+            "required": ["driver"],
+            "properties": {
+              "driver": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1},
+                  "rules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["id", "shortDescription", "properties"],
+                      "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "name": {"type": "string"},
+                        "shortDescription": {"type": "object", "required": ["text"],
+                                             "properties": {"text": {"type": "string"}}},
+                        "help": {"type": "object", "required": ["text"]},
+                        "properties": {
+                          "type": "object",
+                          "required": ["tags", "security-severity"],
+                          "properties": {
+                            "tags": {"type": "array", "items": {"type": "string"}, "contains": {"const": "security"}},
+                            "security-severity": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "invocations": {"type": "array", "items": {"type": "object", "required": ["executionSuccessful"],
+                          "properties": {"executionSuccessful": {"type": "boolean"}}}},
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ruleId", "level", "message", "locations"],
+              "properties": {
+                "ruleId": {"type": "string"},
+                "ruleIndex": {"type": "integer", "minimum": 0},
+                "level": {"enum": ["none", "note", "warning", "error"]},
+                "message": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}},
+                "locations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["physicalLocation"],
+                    "properties": {
+                      "physicalLocation": {
+                        "type": "object",
+                        "required": ["artifactLocation", "region"],
+                        "properties": {
+                          "artifactLocation": {"type": "object", "required": ["uri"],
+                                               "properties": {"uri": {"type": "string", "pattern": "^[^/]"}}},
+                          "region": {"type": "object", "required": ["startLine"],
+                                     "properties": {"startLine": {"type": "integer", "minimum": 1}}}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+# Chapter 8: Postgres with the pgvector extension, for the compliance
+# knowledge base (kb_chunks) and the erasure demo (finding_memory).
+#
+# Official pgvector image, pinned to an exact pgvector + Postgres release.
+# Bound to 127.0.0.1 only, on host port 5433 so it never clashes with a
+# Postgres you may already run on 5432. Credentials come from
+# deploy/pgvector/.env (git ignores it); see README.md.
+#
+#   cd deploy/pgvector && docker compose up -d
+
+services:
+  pgvector:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-kb}
+      POSTGRES_DB: ${POSTGRES_DB:-kb}
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:?set PGVECTOR_PASSWORD in deploy/pgvector/.env}
+    ports:
+      - 127.0.0.1:5433:5432
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgvector_data:

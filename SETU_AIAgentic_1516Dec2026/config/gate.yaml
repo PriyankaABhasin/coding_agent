@@ -1,0 +1,18 @@
+# Chapter 9, Topic 84: the merge gate (reviewer/ci/gate.py).
+# Exit 0 = pass, 1 = fail. Severities: critical, high, medium, low, info.
+
+fail_on_incomplete: true             # a review that did not finish never passes
+fail_on_confirmed: [critical, high]  # verified findings at these severities fail
+fail_on_needs_human: [critical, high]  # unverified ones too: a human must look first
+warn_on: [medium]                    # reported, never blocking
+# low and info: listed in the report, ignored by the gate
+
+overrides:
+  # A person accepts the risk of ONE finding by its id (shown in the PR comment):
+  #   - a GitHub PR label "accept-risk:<finding-id>", applied by a user below;
+  #   - a Temporal approval: reviewer.temporal.signal <sha> accept_risk --finding <id>.
+  # Every override is listed in the gate's output with who and why. An override
+  # never turns an incomplete review into a pass.
+  label_prefix: "accept-risk:"
+  allowed_users: []                  # GitHub logins, e.g. [alice, security-lead]; empty = nobody
+  accept_temporal_approvals: true

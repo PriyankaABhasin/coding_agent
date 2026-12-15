@@ -1,0 +1,4 @@
+# Chapter 7, optional: OpenMed PII extraction (REDACT_OPENMED=1). Pulls in
+# PyTorch and transformers; the first run downloads the model from Hugging
+# Face, after which HF_HUB_OFFLINE=1 keeps inference local.
+openmed[hf]>=4,<5

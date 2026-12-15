@@ -1,0 +1,93 @@
+# Chapter 9, Topics 88-89: the reviewer as a running service, for local use.
+#
+#   temporal     Temporal's development server (CLI image, pinned), SQLite file on a volume
+#   temporal-ui  Temporal's web UI on http://localhost:8080
+#   pgvector     Chapter 8's Postgres + pgvector, included from deploy/pgvector/
+#   worker       the review worker, built from ../Dockerfile, read-only root filesystem
+#   langfuse     Chapter 6's Langfuse, only with --profile langfuse
+#
+# Secrets come from .env files, never from this file: ../.env (API key, models),
+# pgvector/.env (also passed with --env-file, for the worker's DATABASE_URL) and
+# langfuse/.env (needed even without the profile: compose reads every included
+# file). Run from the repo root; see docs/deploy.md.
+#
+#   docker compose --env-file deploy/pgvector/.env -f deploy/docker-compose.yml up -d --build
+#   docker compose --env-file deploy/pgvector/.env -f deploy/docker-compose.yml --profile langfuse up -d
+
+include:
+  - path: pgvector/docker-compose.yml
+    env_file: pgvector/.env
+  - path: [langfuse/docker-compose.yml, langfuse/profile.yml]
+    env_file: langfuse/.env
+
+services:
+  temporal:
+    # The development server: one process, SQLite persistence. For production use a
+    # Temporal Cloud namespace or a self-hosted cluster with a real database.
+    image: temporalio/temporal:1.10.1
+    command: [server, start-dev, --ip, 0.0.0.0, --headless, --db-filename, /home/temporal/temporal.db,
+              --namespace, default]
+    ports:
+      - 127.0.0.1:7233:7233
+    volumes:
+      # The image runs as user "temporal"; a volume on its home directory keeps that owner.
+      - temporal_data:/home/temporal
+    healthcheck:
+      test: [CMD, temporal, operator, cluster, health, --address, 127.0.0.1:7233]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  temporal-ui:
+    image: temporalio/ui:2.59.0
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:8080
+    ports:
+      - 127.0.0.1:8080:8080
+    depends_on:
+      temporal: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: agentic-reviewer:ch9
+    command: [worker]
+    env_file: [../.env]           # ANTHROPIC_API_KEY, *_MODEL, optional LANGFUSE_*
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      DATABASE_URL: postgresql://kb:${PGVECTOR_PASSWORD:?run with --env-file deploy/pgvector/.env}@pgvector:5432/kb
+      LANGFUSE_HOST: http://langfuse-web:3000   # used only if ../.env has both LANGFUSE_ keys
+      TARGET_REPO: /target
+      # The target is mounted read-only and owned by another user: let git read it.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /target
+    read_only: true               # the image writes only to /app/work
+    tmpfs:
+      - /app/work/tmp:uid=10001,gid=10001,mode=0700
+    volumes:
+      - worker_work:/app/work     # spans.jsonl, subjects.jsonl, reports
+      - ../work/target:/target:ro
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      temporal: {condition: service_healthy}
+      pgvector: {condition: service_healthy}
+    healthcheck:
+      # The worker has no port; healthy = its Python process is alive and can import the reviewer.
+      test: [CMD, python, -c, "import reviewer.temporal.worker"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  temporal_data:
+  worker_work:

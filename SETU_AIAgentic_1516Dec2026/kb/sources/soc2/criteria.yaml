@@ -1,0 +1,37 @@
+# SOC 2 Trust Services Criteria: IDs only, with summaries written for this
+# course. The criteria text is AICPA copyright and is NOT reproduced here:
+# see LICENCE-NOTE.md. Version: 2017 Trust Services Criteria (revised points
+# of focus, 2022). Only IDs the author is confident of are listed.
+framework: SOC2
+version: "TSC 2017 (points of focus revised 2022); IDs only"
+criteria:
+  - id: CC3.2
+    summary: The organisation identifies and analyses risks to its objectives and decides how to manage them.
+  - id: CC6.1
+    summary: Logical access to information assets is restricted by access-control software, infrastructure and architecture.
+  - id: CC6.2
+    summary: Users are registered and authorised before they are given credentials, and credentials are removed when no longer needed.
+  - id: CC6.3
+    summary: Access is granted, changed and removed by role and need, following least privilege and separation of duties.
+  - id: CC6.6
+    summary: Logical access controls protect the system against threats from outside its boundaries.
+  - id: CC6.7
+    summary: Moving or sending information is limited to authorised users and processes, and the data is protected in transit.
+  - id: CC6.8
+    summary: Controls prevent or detect unauthorised or malicious software.
+  - id: CC7.1
+    summary: Detection and monitoring find configuration changes and newly discovered vulnerabilities.
+  - id: CC7.2
+    summary: System components are monitored for anomalies that may indicate attacks, errors or malicious acts.
+  - id: CC7.3
+    summary: Security events are evaluated to decide whether they are incidents.
+  - id: CC7.4
+    summary: Security incidents are responded to with a defined programme to contain, fix and communicate them.
+  - id: CC8.1
+    summary: Changes to systems and software are authorised, designed, tested, approved and documented before release.
+  - id: CC9.2
+    summary: Risks from vendors and business partners are assessed and managed.
+  - id: C1.1
+    summary: Confidential information is identified and kept in line with the organisation's confidentiality commitments.
+  - id: C1.2
+    summary: Confidential information is disposed of in line with those commitments when it is no longer needed.

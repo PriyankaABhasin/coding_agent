@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vulnerability finder</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
+  h1 { margin-bottom: .2rem; } p.sub { color: #555; margin-top: 0; }
+  #drop { border: 2px dashed #999; border-radius: 10px; padding: 2rem; text-align: center; }
+  #drop.over { border-color: #2563eb; background: #eff6ff; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  button:disabled { background: #9ca3af; cursor: wait; }
+  .fn { border: 1px solid #ddd; border-radius: 8px; margin: 1rem 0; padding: .8rem 1rem; }
+  .fn h3 { margin: 0 0 .4rem; font-family: ui-monospace, monospace; font-size: 1rem; }
+  .fn small { color: #666; font-weight: normal; }
+  .badge { display: inline-block; background: #fee2e2; color: #991b1b; border-radius: 999px; padding: 0 .6rem; font-size: .85rem; margin-right: .4rem; }
+  .clean { color: #166534; } .err { color: #b45309; }
+  pre { background: #f6f8fa; padding: .5rem; border-radius: 6px; overflow-x: auto; margin: .3rem 0; }
+</style>
+</head>
+<body>
+<h1>Vulnerability finder</h1>
+<p class="sub">Upload a Python file. Each function is reviewed and its security issues are listed with line numbers.</p>
+<div id="drop">
+  <input type="file" id="file" accept=".py"><br><br>
+  <button id="go">Find vulnerabilities</button>
+</div>
+<p id="status" aria-live="polite"></p>
+<div id="results"></div>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const drop = $("drop");
+["dragover", "dragenter"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { $("file").files = e.dataTransfer.files; });
+
+$("go").onclick = async () => {
+  const f = $("file").files[0];
+  if (!f) { $("status").textContent = "Choose a .py file first."; return; }
+  $("go").disabled = true; $("results").replaceChildren();
+  $("status").textContent = "Reviewing every function, this can take a minute...";
+  try {
+    const body = new FormData(); body.append("file", f);
+    const res = await fetch("/api/review", { method: "POST", body });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    $("status").textContent = `${data.total} vulnerabilit${data.total === 1 ? "y" : "ies"} found in ${data.file}.`;
+    // textContent only: code lines come from the uploaded file and must never be parsed as HTML.
+    for (const fn of data.functions) {
+      const box = el("div", "fn");
+      const h = el("h3", "", fn.function + " "); h.append(el("small", "", `lines ${fn.start_line}-${fn.end_line}`));
+      box.append(h);
+      if (fn.error) box.append(el("div", "err", "Could not review: " + fn.error));
+      else if (!fn.vulnerabilities.length) box.append(el("div", "clean", "No vulnerabilities found."));
+      for (const v of fn.vulnerabilities) {
+        box.append(el("span", "badge", v.kind.replaceAll("_", " ")));
+        box.append(el("pre", "", v.lines.map(l => `${l.line}: ${l.code}`).join("\n")));
+      }
+      $("results").append(box);
+    }
+  } catch (err) { $("status").textContent = "Error: " + err.message; }
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>

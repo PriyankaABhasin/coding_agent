@@ -1,0 +1,14 @@
+[
+  {
+    "id": "CLIN-388",
+    "title": "Patient search: let front desk sort results",
+    "status": "open",
+    "body": "Front desk staff want to sort patient search results by name or date of birth instead of always by name."
+  },
+  {
+    "id": "CLIN-412",
+    "title": "Preferences cookie stores pickled data",
+    "status": "open",
+    "body": "The display-preferences feature keeps the user's preferences in the prefs cookie as a base64-encoded pickle. Security asked for this to move to signed JSON before release. Not started."
+  }
+]
