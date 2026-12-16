@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.DS_Store
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.coding_agent_runs/
+graphify-out/
+*.state.json
+*.state.json.ledger/
+coding_agent_runs/

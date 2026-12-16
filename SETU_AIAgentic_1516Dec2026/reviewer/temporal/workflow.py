@@ -19,6 +19,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, ApplicationError
 
 # Topic 28: activities import the SDK, git and the clock. Passing them
 # through keeps the workflow sandbox from re-importing them per run.
@@ -53,9 +54,11 @@ class ReviewWorkflow:
     """The review: plan, run the specialists in parallel, verify and merge, then ask a human if needed."""
 
     def __init__(self) -> None:
-        """Start state: no approval yet. `status` is what the current_status query reports."""
-        self.status = "started"
+        """Start state: no approval yet. `stage` and `paused` make up what current_status reports."""
+        self.stage = "started"
         self.approval: Approval | None = None
+        self.resumes = 0  # how many `resume` signals have arrived
+        self.paused: set[str] = set()  # agents waiting for a top-up (docs/TEMPORAL_PLAN.md section 7)
 
     @workflow.signal
     def approve(self, approval: Approval) -> None:
@@ -68,10 +71,23 @@ class ReviewWorkflow:
         else:
             workflow.logger.warning(f"ignoring unknown decision {approval.decision!r}")
 
+    @workflow.signal
+    def resume(self) -> None:
+        """Signal handler: the balance was topped up; every paused agent tries again.
+
+        One signal wakes all of them, because they all ran out of the same money."""
+        self.resumes += 1
+
     @workflow.query
     def current_status(self) -> str:
-        """Query handler: the review's current stage. Queries read state and must not change it."""
-        return self.status
+        """Query handler: the review's current stage, or "awaiting_funds" while any agent is
+        paused for credit. Queries read state and must not change it."""
+        return "awaiting_funds" if self.paused else self.stage
+
+    @workflow.query
+    def paused_agents(self) -> list[str]:
+        """Query handler: which agents are waiting for a top-up (empty when none are)."""
+        return sorted(self.paused)
 
     @workflow.run
     async def run(self, request: ReviewRequest) -> dict:
@@ -81,35 +97,73 @@ class ReviewWorkflow:
         On replay, finished activities are not run again: their results come from the history.
         """
         # Step 1: the plan. start_to_close_timeout caps one attempt; RETRY governs re-attempts.
-        self.status = "planning"
-        plan = await workflow.execute_activity(
-            plan_activity, request, start_to_close_timeout=timedelta(minutes=5), retry_policy=RETRY)
+        self.stage = "planning"
+        plan = await self.run_with_pause(
+            "plan", plan_activity, lambda _: request, request,
+            start_to_close_timeout=timedelta(minutes=5), retry_policy=RETRY)
 
-        self.status = "reviewing"  # Topic 31: specialists in parallel
+        self.stage = "reviewing"  # Topic 31: specialists in parallel
         # Step 2: one activity per planned specialist, all started at once. gather() waits for
         # them all; return_exceptions=True returns a failure as a value instead of raising, so
         # one failed specialist does not cancel the others. A missed heartbeat fails an attempt.
+        # A specialist that runs out of credit pauses here, then continues from its checkpoint
+        # (the `pointer` the activity reported) instead of starting over.
         outcomes = await asyncio.gather(*[
-            workflow.execute_activity(
-                specialist_activity, SpecialistTask(name, request.commit, plan["briefs"][name],
-                                                  request.trace_context, request.review_key),
-                start_to_close_timeout=timedelta(minutes=10),
+            self.run_with_pause(
+                name, specialist_activity,
+                lambda pointer, name=name: SpecialistTask(
+                    name, request.commit, plan["briefs"][name], request.trace_context,
+                    request.review_key, pointer),
+                request, start_to_close_timeout=timedelta(minutes=10),
                 heartbeat_timeout=timedelta(seconds=30), retry_policy=RETRY)
             for name in plan["specialists"]], return_exceptions=True)
         results = [self.as_result(name, outcome) for name, outcome in zip(plan["specialists"], outcomes)]
 
         # Step 3: verify the findings and merge them into one report.
-        self.status = "verifying"
-        report = await workflow.execute_activity(
-            verify_and_merge_activity, VerifyTask(request.commit, plan, results, request.trace_context,
-                                  request.review_key),
-            start_to_close_timeout=timedelta(minutes=10), retry_policy=RETRY)
+        self.stage = "verifying"
+        report = await self.run_with_pause(
+            "verify", verify_and_merge_activity,
+            lambda _: VerifyTask(request.commit, plan, results, request.trace_context, request.review_key),
+            request, start_to_close_timeout=timedelta(minutes=10), retry_policy=RETRY)
 
         # Step 4: high or critical findings wait for a human decision.
         if report["max_severity"] in BLOCKING:
             report["approval"] = await self.wait_for_approval(request)
-        self.status = "done"
+        self.stage = "done"
         return report
+
+    async def run_with_pause(self, who: str, activity, make_input, request: ReviewRequest, **options):
+        """Run an activity; if the account is out of credit, wait for `resume`, then run it again.
+
+        `make_input(pointer)` builds the activity's input; `pointer` is the checkpoint the
+        failed attempt reported (None the first time, and for activities that save none).
+        Any other failure propagates exactly as before."""
+        pointer = None
+        while True:
+            try:
+                return await workflow.execute_activity(activity, make_input(pointer), **options)
+            except ActivityError as exc:
+                cause = exc.cause
+                if not (isinstance(cause, ApplicationError) and cause.type == "OutOfCredits"):
+                    raise
+                # Keep the newest pointer; an activity with no checkpoint reports None.
+                pointer = (cause.details[0] if cause.details else None) or pointer
+                await self.wait_for_funds(who, request, pointer)
+
+    async def wait_for_funds(self, who: str, request: ReviewRequest, pointer: dict | None) -> None:
+        """Pause `who` until a resume signal arrives, or give up after the pause timeout."""
+        seen = self.resumes  # only a signal sent from now on counts
+        self.paused.add(who)
+        try:
+            # A durable timer kept by the server: the pause survives worker restarts, and costs nothing.
+            await workflow.wait_condition(lambda: self.resumes > seen,
+                                          timeout=timedelta(seconds=request.pause_timeout_seconds))
+        except asyncio.TimeoutError:
+            kept = f" (checkpoint kept: {pointer['key']})" if pointer else ""
+            raise ApplicationError(f"no top-up before the pause timeout{kept}",
+                                   type="PauseTimeout", non_retryable=True) from None
+        finally:
+            self.paused.discard(who)
 
     @staticmethod
     def as_result(name: str, outcome: object) -> dict:
@@ -132,7 +186,7 @@ class ReviewWorkflow:
         """Wait for the approve signal, up to the request's timeout; return the decision as a dict."""
         # Topic 34: a human decides on high/critical findings, and silence
         # never approves. No answer in time is recorded as a block.
-        self.status = "awaiting_approval"
+        self.stage = "awaiting_approval"
         # wait_condition re-checks the lambda whenever the workflow's state may have changed
         # (e.g. after a signal). Its timeout is a durable timer kept by the server, so the wait
         # survives worker restarts, even over hours.

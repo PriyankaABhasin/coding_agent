@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents, live</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e4e2db; --soft: #efede7;
+  --warn: #9a6700; --plan: #6d4fd3; --act: #c4570a; --observe: #0b7a63; --bad: #b3261e; --ok: #1a7f37; --run: #1a5fd0;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131312; --panel: #1c1c1a; --ink: #ecebe6; --muted: #9a988f; --line: #2d2d2a; --soft: #242421;
+    --warn: #e3b341; --plan: #a995f2; --act: #f0a05e; --observe: #4fc2a5; --bad: #f2877f; --ok: #5fcb7f; --run: #7ea9f5; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+header .sp { flex: 1; }
+.pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--soft); color: var(--muted); }
+.pill.running { background: color-mix(in srgb, var(--run) 14%, transparent); color: var(--run); }
+.pill.done { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.pill.failed, .pill.stopped { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.pill.paused { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+select, textarea, button { font: inherit; color: inherit; }
+select { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) 360px; }
+aside, section { min-height: 0; overflow: auto; }
+.rail { border-right: 1px solid var(--line); padding: 14px 12px; background: var(--panel); }
+.rail h2, .out h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 6px 8px; font-weight: 600; }
+.agent { display: grid; grid-template-columns: 10px 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 8px; border-radius: 9px; cursor: pointer; border: 1px solid transparent; }
+.agent:hover { background: var(--soft); }
+.agent.sel { background: var(--soft); border-color: var(--line); }
+.agent .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.agent.running .dot { background: var(--run); animation: pulse 1.1s infinite; }
+.agent.done .dot { background: var(--ok); }
+.agent.failed .dot, .agent.stopped .dot, .agent.needs_attention .dot { background: var(--bad); }
+.agent.paused .dot { background: var(--warn); }
+.agent.skipped .dot { background: var(--muted); }
+.agent .acts { grid-column: 2 / 4; display: none; gap: 6px; }
+.agent.needs_attention .acts { display: flex; }
+.acts button, .banner button { font: 600 12px var(--sans); border: 1px solid var(--line); background: var(--soft); border-radius: 7px; padding: 3px 10px; cursor: pointer; }
+.acts button:hover, .banner button:hover { border-color: var(--ink); }
+.banner { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: color-mix(in srgb, var(--warn) 14%, var(--panel)); border-bottom: 1px solid var(--line); color: var(--ink); }
+.banner.hide { display: none; }
+.banner span { flex: 1; }
+.agent .nm { font-weight: 600; }
+.agent .meta { grid-column: 2 / 4; color: var(--muted); font-size: 12px; }
+.agent .tc { font: 12px var(--mono); color: var(--muted); }
+.group { color: var(--muted); font-size: 11px; margin: 10px 8px 2px; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--run) 25%, transparent); } }
+.center { display: flex; flex-direction: column; min-width: 0; }
+.loopbar { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.loopbar .lbl { color: var(--muted); font-size: 12px; margin-right: 6px; }
+.node { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-weight: 600; font-size: 12px; transition: all .15s; }
+.node b { font: 11px var(--mono); font-weight: 500; opacity: .8; }
+.node.on { color: #fff; transform: scale(1.06); }
+.node.plan.on { background: var(--plan); border-color: var(--plan); }
+.node.act.on { background: var(--act); border-color: var(--act); }
+.node.observe.on { background: var(--observe); border-color: var(--observe); }
+.arrow { color: var(--muted); }
+.loopbar .who { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+.feed { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px 24px; }
+.empty { color: var(--muted); text-align: center; margin-top: 12vh; }
+.empty h2 { color: var(--ink); font-size: 20px; margin-bottom: 4px; }
+.user { background: var(--ink); color: var(--bg); padding: 10px 14px; border-radius: 14px 14px 4px 14px; margin: 0 0 16px auto; max-width: 82%; white-space: pre-wrap; width: fit-content; }
+.row { display: grid; grid-template-columns: 112px 74px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: start; animation: in .25s ease-out; }
+@keyframes in { from { opacity: 0; transform: translateY(4px); } }
+.chip { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 6px; width: fit-content; background: color-mix(in srgb, var(--h) 16%, transparent); color: var(--h); }
+.badge { font: 600 11px var(--mono); letter-spacing: .04em; padding: 2px 6px; border-radius: 5px; width: fit-content; }
+.badge.plan { color: var(--plan); background: color-mix(in srgb, var(--plan) 14%, transparent); }
+.badge.act { color: var(--act); background: color-mix(in srgb, var(--act) 14%, transparent); }
+.badge.observe { color: var(--observe); background: color-mix(in srgb, var(--observe) 14%, transparent); }
+.badge.err { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.badge.meta { color: var(--muted); background: var(--soft); }
+.txt { white-space: pre-wrap; word-break: break-word; min-width: 0; }
+.txt.mono { font: 12.5px/1.45 var(--mono); }
+.txt .tool { font: 600 13px var(--mono); }
+.txt .args { color: var(--muted); font: 12.5px var(--mono); }
+.txt.dim { color: var(--muted); }
+.stage { margin: 14px 0 4px; font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.stage::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+.hide { display: none !important; }
+.out { border-left: 1px solid var(--line); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; }
+.out pre { flex: 1; min-height: 0; overflow: auto; margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.5 var(--mono); background: var(--soft); border-radius: 10px; padding: 12px; }
+.out .hint { color: var(--muted); font-size: 12px; margin: 0 0 8px 6px; }
+footer { border-top: 1px solid var(--line); background: var(--panel); padding: 12px 20px; }
+.composer { display: flex; gap: 10px; align-items: flex-end; max-width: 980px; margin: 0 auto; }
+.composer textarea { flex: 1; resize: none; height: 54px; border: 1px solid var(--line); background: var(--soft); border-radius: 12px; padding: 10px 12px; }
+.composer textarea:focus { outline: 2px solid var(--run); outline-offset: -1px; }
+.composer button { border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 600; cursor: pointer; background: var(--ink); color: var(--bg); }
+.composer button.stop { background: var(--bad); color: #fff; }
+.composer button:disabled { opacity: .45; cursor: default; }
+.opts { max-width: 980px; margin: 6px auto 0; display: flex; gap: 16px; color: var(--muted); font-size: 12px; }
+.opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.err { color: var(--bad); }
+@media (max-width: 1100px) { main { grid-template-columns: 220px minmax(0, 1fr); } .out { display: none; } }
+@media (max-width: 720px) { main { grid-template-columns: 1fr; } .rail { display: none; } .row { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agents, live</h1>
+  <span class="pill" id="status">idle</span>
+  <span class="pill" id="clock">0:00</span>
+  <span class="pill" id="engine" title="temporal: a run survives a crash of the worker or the server. local: the agents run in the web server."></span>
+  <span class="sp"></span>
+  <label class="pill">model <select id="model"></select></label>
+</header>
+<main>
+  <aside class="rail" id="rail"><h2>Agents</h2></aside>
+  <section class="center">
+    <div class="loopbar" aria-live="polite">
+      <span class="lbl">Agent loop</span>
+      <span class="node plan" id="n-plan">PLAN <b id="c-plan">0</b></span><span class="arrow">&rarr;</span>
+      <span class="node act" id="n-act">ACT <b id="c-act">0</b></span><span class="arrow">&rarr;</span>
+      <span class="node observe" id="n-observe">OBSERVE <b id="c-observe">0</b></span><span class="arrow">&circlearrowleft;</span>
+      <span class="who" id="who"></span>
+    </div>
+    <div class="banner hide" id="banner" role="status"><span id="banner-text"></span><button id="banner-go"></button></div>
+    <div class="feed" id="feed">
+      <div class="empty" id="empty"><h2>Ask for a product.</h2>The agents write the PRDs. Each plan, tool call and tool result shows here as it happens.</div>
+    </div>
+  </section>
+  <aside class="out"><h2 id="out-title">Output</h2><p class="hint" id="out-hint">The final message of the selected agent shows here.</p><pre id="out">&nbsp;</pre></aside>
+</main>
+<footer>
+  <div class="composer">
+    <textarea id="req" placeholder="Describe what to build, for example: a booking app for a small dental clinic" maxlength="4000"></textarea>
+    <button id="go">Send</button>
+  </div>
+  <div class="opts"><label><input type="checkbox" id="coder"> Also write the code (slower)</label><span id="msg"></span></div>
+</footer>
+<script>
+"use strict";
+const ROLE = { product_architect: "Product architect", backend: "Backend", frontend: "Frontend", data_modelling: "Data modelling",
+  orchestrator: "Orchestrator", coder: "Coder" };
+const HUE = { product_architect: 265, backend: 205, frontend: 330, data_modelling: 155, orchestrator: 35, coder: 10 };
+const GROUP = { product_architect: "1 · Product", backend: "2 · Domain PRDs (parallel)", frontend: "", data_modelling: "", orchestrator: "3 · Reconcile", coder: "4 · Build" };
+const $ = (id) => document.getElementById(id);
+let es = null, runId = null, startedAt = 0, ticker = null, selected = null, engine = "";
+const agents = {}; // name -> {status, turns, tokens, output}
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function fmtTime(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+
+function buildRail(names) {
+  const rail = $("rail"); rail.replaceChildren(el("h2", "", "Agents"));
+  for (const n of names) {
+    if (GROUP[n]) rail.append(el("div", "group", GROUP[n]));
+    const a = agents[n] = { status: "queued", turns: 0, tokens: 0, output: "" };
+    const d = el("div", "agent queued"); d.id = "ag-" + n; d.style.setProperty("--h", `hsl(${HUE[n]} 60% 50%)`);
+    d.append(el("span", "dot"), el("span", "nm", ROLE[n] || n), el("span", "tc", ""), el("span", "meta", "waiting"));
+    const acts = el("span", "acts");
+    for (const [label, what] of [["Retry", "retry"], ["Skip", "skip"]]) {
+      const b = el("button", "", label); b.title = what === "retry" ? "Run this agent again from its last saved step" : "Go on without this agent";
+      b.onclick = async (e) => { e.stopPropagation(); b.disabled = true; try { await post("/api/" + what + "/" + runId, { agent: n }); } catch (err) { $("msg").textContent = err.message; $("msg").className = "err"; } };
+      acts.append(b);
+    }
+    d.append(acts);
+    d.onclick = () => select(selected === n ? null : n);
+    rail.append(d);
+  }
+}
+function paintAgent(n) {
+  const a = agents[n], d = $("ag-" + n); if (!d) return;
+  d.className = "agent " + a.status + (selected === n ? " sel" : "");
+  d.querySelector(".tc").textContent = a.turns ? "t" + a.turns : "";
+  const label = { queued: "waiting", running: "working", done: "finished", failed: "failed", stopped: "stopped", skipped: "skipped", paused: "paused: out of credits", needs_attention: "failed: your choice" }[a.status] || a.status;
+  d.querySelector(".meta").textContent = label + (a.tokens ? " · " + a.tokens.toLocaleString() + " tokens" : "");
+}
+function refreshBanner(extra) {
+  const paused = Object.keys(agents).filter((k) => agents[k].status === "paused");
+  const asking = Object.keys(agents).filter((k) => agents[k].status === "needs_attention");
+  const b = $("banner"), t = $("banner-text"), go = $("banner-go");
+  go.onclick = null; go.className = "";
+  if (paused.length) {
+    t.textContent = "Paused: out of credits (" + paused.map((k) => ROLE[k] || k).join(", ") + "). Nothing is lost and nothing is running. Add credit, then continue at the same step.";
+    go.textContent = "Resume"; go.hidden = false; go.onclick = () => act("/api/resume/" + runId, go);
+    $("status").className = "pill paused"; $("status").textContent = "paused";
+  } else if (extra) {
+    t.textContent = extra.text; go.textContent = extra.button; go.hidden = false; go.onclick = extra.onclick;
+  } else if (asking.length) {
+    t.textContent = asking.map((k) => ROLE[k] || k).join(", ") + " failed. Choose Retry (continue from its last step) or Skip (go on without it) in the list on the left.";
+    go.hidden = true;
+  } else { b.classList.add("hide"); if ($("status").textContent === "paused") { $("status").className = "pill running"; $("status").textContent = "running"; } return; }
+  b.classList.remove("hide");
+}
+async function act(path, button) {
+  button.disabled = true;
+  try { await post(path); } catch (e) { $("msg").textContent = e.message; $("msg").className = "err"; }
+  button.disabled = false;
+}
+
+function select(n) {
+  selected = n;
+  $("feed").classList.toggle("filtered", !!n);
+  for (const r of document.querySelectorAll(".row, .stage")) r.classList.toggle("hide", !!n && r.dataset.agent !== n);
+  for (const k in agents) paintAgent(k);
+  showOutput();
+}
+function showOutput() {
+  const n = selected || Object.keys(agents).reverse().find((k) => agents[k].output);
+  $("out-title").textContent = n ? (ROLE[n] || n) + " · final message" : "Output";
+  $("out-hint").textContent = n ? "" : "The final message of the selected agent shows here.";
+  $("out").textContent = n && agents[n].output ? agents[n].output : " ";
+}
+function phase(p, who) {
+  for (const k of ["plan", "act", "observe"]) $("n-" + k).classList.toggle("on", k === p);
+  $("who").textContent = who ? (ROLE[who] || who) : "";
+}
+const counts = { plan: 0, act: 0, observe: 0 };
+function bump(p) { counts[p]++; $("c-" + p).textContent = counts[p]; }
+
+function row(ev, badgeCls, badgeText, body) {
+  const r = el("div", "row"); r.dataset.agent = ev.agent;
+  if (selected && selected !== ev.agent) r.classList.add("hide");
+  const chip = el("span", "chip", ROLE[ev.agent] || ev.agent); chip.style.setProperty("--h", `hsl(${HUE[ev.agent] || 220} 60% 45%)`);
+  r.append(chip, el("span", "badge " + badgeCls, badgeText), body);
+  const feed = $("feed"), near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 140;
+  feed.append(r); if (near) feed.scrollTop = feed.scrollHeight;
+}
+function argsText(input) { return Object.entries(input || {}).map(([k, v]) => k + "=" + (typeof v === "string" ? JSON.stringify(v) : v)).join("  "); }
+
+const liveRows = {}; // agent+kind -> {body, text}
+function streamDelta(ev, a) {
+  const kind = ev.channel === "thinking" ? "think" : "plan", key = ev.agent + kind;
+  if (kind === "plan") { a.live = ((a.live || "") + ev.text).slice(-60000); if (selected === ev.agent || !selected) showOutput(); }
+  let L = liveRows[key];
+  if (!L) {
+    const body = el("div", "txt" + (kind === "think" ? " dim" : "")); L = liveRows[key] = { body, text: "" };
+    bump("plan");
+    phase("plan", ev.agent);
+    row({ agent: ev.agent }, "plan", kind === "think" ? "THINK" : "WRITING", body);
+  }
+  L.text = (L.text + ev.text).slice(-1200); L.body.textContent = (L.text.length >= 1200 ? "… " : "") + L.text;
+  const feed = $("feed"); if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160) feed.scrollTop = feed.scrollHeight;
+}
+function closeLive(agent, kind) { for (const k of kind ? [agent + kind] : [agent + "plan", agent + "think"]) delete liveRows[k]; }
+
+function handle(ev) {
+  const a = ev.agent && agents[ev.agent];
+  switch (ev.kind) {
+    case "run_start": break;
+    case "stage": {
+      if (!a) break; a.status = ev.status === "resumed_done" ? "done" : ev.status; paintAgent(ev.agent); refreshBanner();
+      if (ev.status === "running") { const s = el("div", "stage", (ROLE[ev.agent] || ev.agent) + " starts"); s.dataset.agent = ev.agent; if (selected && selected !== ev.agent) s.classList.add("hide"); $("feed").append(s); $("feed").scrollTop = $("feed").scrollHeight; phase(null, ev.agent); }
+      break;
+    }
+    case "start": row(ev, "meta", "START", el("div", "txt dim", "model " + ev.model + (ev.resumed_from_turn !== undefined ? ", continuing after turn " + ev.resumed_from_turn : ""))); break;
+    case "retry": row(ev, "meta", "RETRY", el("div", "txt dim", "Turn " + ev.turn + " starts again (attempt " + ev.attempt + "). Text of the first try above may repeat.")); break;
+    case "paused": if (a) { a.status = "paused"; paintAgent(ev.agent); }
+      row(ev, "err", "PAUSED", el("div", "txt", "Out of credits. This agent waits and uses nothing. " + (ev.message || "").replace(/^out of credits\.\s*/i, ""))); refreshBanner(); break;
+    case "resumed": if (a) { a.status = "running"; paintAgent(ev.agent); }
+      row(ev, "meta", "RESUMED", el("div", "txt dim", "Continues at the same step.")); refreshBanner(); break;
+    case "needs_attention": if (a) { a.status = "needs_attention"; paintAgent(ev.agent); }
+      row(ev, "err", "FAILED", el("div", "txt", (ev.error || ev.agent_status || "failed") + "\nThe run waits for your choice: Retry or Skip.")); refreshBanner(); break;
+    case "run_resume": break;
+    case "think": case "plan": bump("plan"); phase("plan", ev.agent);
+      if (liveRows[ev.agent + ev.kind]) { liveRows[ev.agent + ev.kind].body.textContent = ev.text; closeLive(ev.agent, ev.kind); break; }
+      row(ev, "plan", ev.kind === "think" ? "THINK" : "PLAN", el("div", "txt" + (ev.kind === "think" ? " dim" : ""), ev.text)); break;
+    case "act": { bump("act"); phase("act", ev.agent);
+      const b = el("div", "txt"); b.append(el("span", "tool", ev.name + "("), el("span", "args", argsText(ev.input)), el("span", "tool", ")"));
+      row(ev, "act", "ACT", b); break; }
+    case "observe": bump("observe"); phase("observe", ev.agent);
+      row(ev, ev.is_error ? "err" : "observe", ev.is_error ? "ERROR" : "OBSERVE", el("div", "txt mono", ev.text + (ev.ms ? "\n— " + ev.ms + " ms" : ""))); break;
+    case "delta": if (a) { streamDelta(ev, a); } break;
+    case "turn": if (a) { closeLive(ev.agent); if (ev.stop_reason === "tool_use") a.live = ""; a.turns = ev.turn; const u = ev.usage || {}; a.tokens = (u.input_tokens || 0) + (u.output_tokens || 0); paintAgent(ev.agent); } break;
+    case "gate": row(ev, "err", "CHECK", el("div", "txt mono", "Automatic checks found problems. The agent must fix them.\n" + (ev.problems || []).join("\n").slice(0, 600))); break;
+    case "output": if (a) { a.output = ev.text; showOutput(); } break;
+    case "done": if (a) { a.status = ev.status === "done" ? "done" : (ev.status === "stopped" ? "stopped" : "failed"); paintAgent(ev.agent); refreshBanner(); }
+      row(ev, ev.status === "done" ? "meta" : "err", "END", el("div", "txt dim", ev.status + (ev.error ? " — " + ev.error : "") + " · " + ev.turns + " turns, " + ev.files + " files")); break;
+    case "run_done": finish(ev); break;
+  }
+}
+function finish(ev) {
+  clearInterval(ticker); if (es) es.close();
+  $("status").className = "pill " + ev.status; $("status").textContent = ev.status === "done" ? "finished" : ev.status;
+  phase(null, ""); setBusy(false);
+  if (ev.error) $("msg").textContent = ev.error;
+  // Local engine: a stopped run can continue. Each agent keeps its state after every turn.
+  if (engine === "local" && ev.status !== "done" && runId) {
+    refreshBanner({ text: "The run stopped" + (ev.error ? ": " + ev.error : "") + ". Each agent saved its state. Continue after the cause is fixed (for example, after adding credit).",
+      button: "Resume", onclick: async () => { try { await post("/api/resume/" + runId); attach({ id: runId, agents: Object.keys(agents), request: lastRequest }); } catch (e) { $("msg").textContent = e.message; $("msg").className = "err"; } } });
+  }
+}
+function setBusy(busy) {
+  const go = $("go"); go.textContent = busy ? "Stop" : "Send"; go.className = busy ? "stop" : ""; go.dataset.busy = busy ? "1" : "";
+  $("req").disabled = busy; $("coder").disabled = busy; $("model").disabled = busy;
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({})); if (!r.ok) throw new Error(data.error || r.statusText); return data;
+}
+let lastRequest = "";
+// Show a run from its first event. The same function starts a run, re-opens one after a reload, and continues one after Resume.
+function attach(run) {
+  if (es) es.close(); clearInterval(ticker);
+  runId = run.id; lastRequest = run.request || lastRequest;
+  $("feed").replaceChildren(); selected = null; $("feed").classList.remove("filtered"); $("banner").classList.add("hide");
+  if (lastRequest) $("feed").append(el("div", "user", lastRequest));
+  for (const k in counts) { counts[k] = 0; $("c-" + k).textContent = 0; }
+  for (const k in liveRows) delete liveRows[k];
+  buildRail(run.agents); showOutput(); setBusy(true);
+  $("status").className = "pill running"; $("status").textContent = "running"; startedAt = Date.now();
+  ticker = setInterval(() => { $("clock").textContent = fmtTime((Date.now() - startedAt) / 1000); }, 500);
+  es = new EventSource("/api/events/" + runId);
+  es.onmessage = (m) => handle(JSON.parse(m.data));
+  es.onerror = () => { /* the browser reconnects and resumes from the last event id */ };
+}
+async function send() {
+  const request = $("req").value.trim(); if (!request) return; $("msg").textContent = "";
+  try {
+    const run = await post("/api/run", { request, model: $("model").value, coder: $("coder").checked });
+    attach({ id: run.id, agents: run.agents, request });
+  } catch (e) { $("msg").textContent = e.message; $("msg").className = "err"; }
+}
+$("go").onclick = async () => { if ($("go").dataset.busy) { try { await post("/api/stop/" + runId); $("msg").textContent = "Stopping after the current step…"; } catch (e) {} } else send(); };
+$("req").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!$("go").dataset.busy) send(); } });
+(async () => {
+  const cfg = await (await fetch("/api/config")).json();
+  for (const m of cfg.models) $("model").append(new Option(m, m));
+  engine = cfg.engine; $("engine").textContent = "engine " + cfg.engine;
+  buildRail(["product_architect", "backend", "frontend", "data_modelling", "orchestrator", "coder"]);
+  for (const k in agents) paintAgent(k);
+  if (cfg.active) { $("model").value = cfg.active.model; attach(cfg.active); }  // a run is going on (the page was closed or reloaded): show it from its first event
+})();
+</script>
+</body>
+</html>

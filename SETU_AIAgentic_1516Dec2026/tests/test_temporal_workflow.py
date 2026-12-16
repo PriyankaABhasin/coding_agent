@@ -162,3 +162,59 @@ def test_real_activities_survive_simulated_rate_limits(target_build, fake_model,
     finally:
         from reviewer import llm
         llm.set_default_max_retries(None)
+
+
+# docs/TEMPORAL_PLAN.md phase 4: out of credit pauses the agent; `resume` continues it.
+POINTER = {"key": "review-x/security/0002-a1.json", "sha256": "abc"}
+
+
+def out_of_credit_mocks(received):
+    """A specialist that runs out of credit on its first call, with a checkpoint to report."""
+    plan, specialist, verify_merge = mocked("medium")
+
+    @activity.defn(name="specialist_activity")
+    async def broke_then_fine(task: SpecialistTask) -> dict:
+        received.append(task.checkpoint)
+        if task.checkpoint is None:
+            raise ApplicationError("credit balance too low", POINTER, type="OutOfCredits", non_retryable=True)
+        return await specialist(task)
+
+    return [plan, broke_then_fine, verify_merge]
+
+
+def test_out_of_credit_pauses_then_resume_continues_from_the_checkpoint():
+    received = []
+
+    async def test(env):
+        async with Worker(env.client, task_queue=TASK_QUEUE, workflows=[ReviewWorkflow],
+                          activities=out_of_credit_mocks(received)):
+            handle = await start_review(env.client, SHA, 120)
+            await wait_for_status(handle, "awaiting_funds")
+            assert sorted(await handle.query(ReviewWorkflow.paused_agents)) == ["compliance", "security"]
+            await handle.signal(ReviewWorkflow.resume)  # one signal wakes every paused agent
+            report = await handle.result()
+            assert report["status"] == "complete"
+            assert await handle.query(ReviewWorkflow.paused_agents) == []
+    in_env(test)
+    # Each of the two specialists ran twice: from scratch, then from the reported checkpoint.
+    assert received.count(None) == 2 and received.count(POINTER) == 2
+
+
+def test_no_top_up_before_the_pause_timeout_makes_the_report_incomplete():
+    seen = {}
+
+    async def test(env):
+        plan, specialist, _ = out_of_credit_mocks([])
+
+        @activity.defn(name="verify_and_merge_activity")
+        async def verify_merge(task: VerifyTask) -> dict:
+            seen["results"] = task.results
+            return {"status": "incomplete", "commit": task.commit, "max_severity": "none"}
+
+        async with Worker(env.client, task_queue=TASK_QUEUE, workflows=[ReviewWorkflow],
+                          activities=[plan, specialist, verify_merge]):
+            handle = await start_review(env.client, SHA, 120, pause_timeout=60)
+            assert (await handle.result())["status"] == "incomplete"
+    in_env(test)
+    assert {r["stop_reason"] for r in seen["results"]} == {"activity_failed"}
+    assert all("no top-up" in r["detail"] and POINTER["key"] in r["detail"] for r in seen["results"])

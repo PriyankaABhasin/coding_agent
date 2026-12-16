@@ -254,6 +254,33 @@ def is_context_overflow(exc: BaseException) -> bool:
         "too long" in text or "context window" in text or "context length" in text)
 
 
+class OutOfCredits(RuntimeError):
+    """The provider refused a call because the account has no balance left.
+
+    Chapter 3, docs/TEMPORAL_PLAN.md section 7: unlike a bad key, a top-up fixes it, so a
+    durable run pauses and waits instead of failing."""
+
+
+# Anthropic reports an empty balance as a plain 400, so the message is all there is to match.
+# OpenRouter uses HTTP 402, which needs no text match.
+_NO_BALANCE_TEXT = ("credit balance is too low", "credit balance too low", "insufficient credit",
+                    "insufficient_quota", "out of credits")
+
+
+def is_out_of_credit(exc: BaseException) -> bool:
+    """True if `exc` means the account is out of credit (Anthropic or OpenRouter).
+
+    The one place that knows what an empty balance looks like. An unknown 400 is NOT matched:
+    it stays a non-retryable failure."""
+    if isinstance(exc, OutOfCredits):  # already classified (e.g. the lab aid)
+        return True
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if status == 402:
+        return True
+    text = str(exc).lower()
+    return status in (None, 400) and any(marker in text for marker in _NO_BALANCE_TEXT)
+
+
 def forced_tool_call(role: str, system: str, messages: list[dict], tool: dict,
                      max_tokens: int = 8000) -> tuple[dict | None, int]:
     """One model call that must answer through `tool`. Returns (tool input or None, tokens).

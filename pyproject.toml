@@ -1,0 +1,29 @@
+[project]
+name = "coding-agent"
+version = "0.1.0"
+description = "Multi-agent system that turns user input into PRDs"
+requires-python = ">=3.11.5,<3.15"  # the range that graphify supports
+dependencies = [
+    "anthropic>=1.1.0",
+    # Knowledge graph. Pinned to one commit of the GitHub repository.
+    "temporalio>=1.38.0",  # durable agents (docs/TEMPORAL_PLAN.md). The server is the Temporal CLI: `temporal server start-dev`.
+    "watchdog>=4",  # for the live graph watcher (graphify.watch)
+    "graphifyy @ git+https://github.com/Graphify-Labs/graphify@27692ddcecec0e183315329e8f418a7c1ff62244",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["coding_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+
+[tool.setuptools.package-data]
+coding_agent = ["web_static/*.html"]

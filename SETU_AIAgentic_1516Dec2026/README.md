@@ -11,6 +11,7 @@ chapters. The repo holds:
 
 - `reviewer/`: the reference implementation of the agent
 - `servers/`: MCP servers the agent talks to
+  - `servers/vulnscan_server.py`: a standalone connector that reviews Python for vulnerabilities inside any MCP client, with no model of its own ([docs](docs/vulnscan_connector.md))
 - `demos/chN/`: small runnable demos, one folder per chapter
 - `target_app/`: a deliberately vulnerable sample app the agent reviews
 - `tests/`: offline tests that run with no API key

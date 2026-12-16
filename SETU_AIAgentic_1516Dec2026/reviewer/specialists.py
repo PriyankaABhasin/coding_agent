@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from reviewer.harness import CONTEXT_LIMIT, Budget, Hooks, Registry, Step, Tool, run_agent
-from reviewer import checker, telemetry
+from reviewer import checker, checkpoint, telemetry
 from reviewer.context import find_callers_tool
 from reviewer.kb import cite, retrieve
 from reviewer.prompts import COMPLIANCE_KB_SYSTEM, COMPLIANCE_SYSTEM, MCP_HINTS, make_task
@@ -98,13 +98,18 @@ def require_policy_citation(validate: Callable) -> Callable:
 
 def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step], None] | None = None,
                    trace: bool = False, options: RunOptions | None = None,
-                   max_tokens: int | None = None, attempt: int = 1) -> dict:
+                   max_tokens: int | None = None, attempt: int = 1,
+                   resume: dict | None = None, save: Callable[[dict], None] | None = None) -> dict:
     """Chapter 6: one span per run; attempt > 1 means Temporal is retrying it.
+
+    Chapter 3 (docs/TEMPORAL_PLAN.md): `save` is called with a checkpoint (checkpoint.dump
+    data) after every step that does not end the run; `resume` is such a checkpoint, and the
+    run continues from it instead of starting over.
 
     Runs specialist `name` on `commit` with the planner's `brief` and returns its result
     dict (report, stop_reason, tokens, steps, detail). Only counts go on the span."""
     with telemetry.span(f"specialist {name}", {"specialist.name": name, "specialist.attempt": attempt}) as span:
-        result = _run_specialist(name, commit, brief, on_step, trace, options, max_tokens)
+        result = _run_specialist(name, commit, brief, on_step, trace, options, max_tokens, resume, save)
         # The report is None when the specialist never submitted one.
         report = result["report"] or {}
         telemetry.set_attrs(span, **{"specialist.stop_reason": result["stop_reason"],
@@ -115,7 +120,8 @@ def run_specialist(name: str, commit: str, brief: str, on_step: Callable[[Step],
 
 
 def _run_specialist(name: str, commit: str, brief: str, on_step, trace: bool,
-                    options: RunOptions | None, max_tokens: int | None) -> dict:
+                    options: RunOptions | None, max_tokens: int | None,
+                    resume: dict | None = None, save: Callable[[dict], None] | None = None) -> dict:
     """Build one specialist's tools, prompt, validator and budget, run the agent loop, return its result."""
     spec, options = SPECIALISTS[name], options or RunOptions()
     # Build every tool a specialist could use, keyed by name. The allow-list
@@ -124,6 +130,8 @@ def _run_specialist(name: str, commit: str, brief: str, on_step, trace: bool,
     pool["get_policy"] = make_policy_tool(options.bare_policy_miss)
     pool["find_callers"] = find_callers_tool(commit, options.repo)
     retrieved: set = set()  # Chapter 8: every control search_controls showed this run
+    if resume:  # the citation check must still accept what an earlier attempt was shown
+        retrieved.update(tuple(k) for k in resume["extra"].get("retrieved", []))
     pool["search_controls"] = retrieve.make_search_tool(retrieved)
     # Chapter 8 switch: compliance swaps search_controls for get_policy and the matching prompt.
     names, system = list(spec["tools"]), spec["system"]
@@ -164,9 +172,15 @@ def _run_specialist(name: str, commit: str, brief: str, on_step, trace: bool,
                     max_tokens=min(spec["max_tokens"], max_tokens or spec["max_tokens"]))
     task += f"\n\nBrief from the planner: {brief}" if brief else ""
 
+    def take_checkpoint(ctx, state) -> None:
+        """Hand the caller the run as it stands, plus the one thing the loop does not own."""
+        save(checkpoint.dump(ctx, state, {"retrieved": sorted(retrieved)}))
+
     run = run_agent(system, task, registry, submit, validate, budget, hooks,
                     on_step=on_step, trace=trace, trim_keep=4 if options.trim else None,
-                    context_limit=options.context_limit)
+                    context_limit=options.context_limit,
+                    on_checkpoint=take_checkpoint if save else None,
+                    restore=(lambda ctx: checkpoint.load(ctx, resume)) if resume else None)
     # Chapter 5: the rubric, not the model, sets the checker's final severities.
     report = checker.apply_rubric(run.report) if spec.get("checker") and run.report else run.report
     # **extra adds "signals" for the checker only; finish_review looks for that key.
