@@ -1,0 +1,491 @@
+{
+  "name": "Dental Clinic Booking System",
+  "summary": "A lightweight booking application where patients select available time slots for dental appointments and clinic staff manage the calendar (create slots, view bookings, cancel/reschedule). Built with FastAPI and raw SQLite.",
+  "stack": "Python 3.11, FastAPI, SQLite (stdlib sqlite3, raw SQL, no ORM), Uvicorn",
+  "requirements": [
+    "Patients can view available time slots for a given date range",
+    "Patients can book an available slot by providing name, email, phone, and optional notes",
+    "Patients receive a booking confirmation with appointment details",
+    "Patients can cancel their own booking using a confirmation token",
+    "Staff can create single or recurring time slots for specific providers",
+    "Staff can view all appointments (booked and available) for a date range",
+    "Staff can cancel or reschedule any appointment",
+    "Staff can block out time (unavailable) for a provider",
+    "No double-booking: a slot can only be booked by one patient",
+    "Slots have a provider (dentist/hygienist), start time, end time, and service type",
+    "Appointments store patient contact info and status (booked, cancelled, completed, no-show)"
+  ],
+  "user_flows": [
+    "Patient flow: View availability \u2192 Select slot \u2192 Enter details \u2192 Confirm booking \u2192 Receive confirmation token",
+    "Patient cancellation: Enter confirmation token + email \u2192 View booking \u2192 Confirm cancellation",
+    "Staff flow: Login \u2192 View calendar (day/week) \u2192 Create/edit/delete slots \u2192 View patient bookings \u2192 Cancel/reschedule appointments \u2192 Block provider time"
+  ],
+  "components": [
+    {
+      "name": "api",
+      "responsibility": "FastAPI application factory, routing, middleware, dependency injection for DB connection"
+    },
+    {
+      "name": "db",
+      "responsibility": "SQLite connection management, schema initialization, raw SQL query helpers, transaction handling"
+    },
+    {
+      "name": "schemas",
+      "responsibility": "Pydantic models for request/response validation and serialization"
+    },
+    {
+      "name": "services.slots",
+      "responsibility": "Business logic for slot CRUD, recurrence expansion, availability queries, conflict detection"
+    },
+    {
+      "name": "services.appointments",
+      "responsibility": "Booking, cancellation, rescheduling, status transitions, confirmation token generation/validation"
+    },
+    {
+      "name": "services.providers",
+      "responsibility": "Provider (dentist/hygienist) CRUD and schedule association"
+    },
+    {
+      "name": "auth",
+      "responsibility": "Simple staff authentication via API key header; patient auth via confirmation token"
+    },
+    {
+      "name": "utils.datetime",
+      "responsibility": "Timezone-aware datetime parsing, formatting, recurrence rule handling (weekly/daily), slot alignment"
+    }
+  ],
+  "entities": [
+    {
+      "name": "provider",
+      "fields": {
+        "id": "integer, primary key, autoincrement",
+        "name": "string, not null, max 100",
+        "role": "string, not null, max 50 (e.g., 'dentist', 'hygienist')",
+        "color": "string, nullable, max 7 (hex color for calendar UI)",
+        "is_active": "boolean, not null, default 1",
+        "created_at": "datetime, not null, default CURRENT_TIMESTAMP"
+      },
+      "relations": [
+        "time_slot: one-to-many",
+        "appointment: one-to-many"
+      ]
+    },
+    {
+      "name": "time_slot",
+      "fields": {
+        "id": "integer, primary key, autoincrement",
+        "provider_id": "integer, not null, foreign key to provider(id)",
+        "start_at": "datetime, not null, timezone-aware (UTC stored)",
+        "end_at": "datetime, not null, timezone-aware (UTC stored)",
+        "service_type": "string, not null, max 100 (e.g., 'cleaning', 'checkup', 'filling')",
+        "is_recurring": "boolean, not null, default 0",
+        "recurrence_rule": "string, nullable, max 200 (RRULE string, e.g., 'FREQ=WEEKLY;BYDAY=MO,WE,FR')",
+        "recurrence_end": "datetime, nullable (when recurring series ends)",
+        "is_blocked": "boolean, not null, default 0 (staff-blocked time, not bookable)",
+        "max_patients": "integer, not null, default 1",
+        "created_at": "datetime, not null, default CURRENT_TIMESTAMP"
+      },
+      "relations": [
+        "provider: many-to-one",
+        "appointment: one-to-many"
+      ]
+    },
+    {
+      "name": "appointment",
+      "fields": {
+        "id": "integer, primary key, autoincrement",
+        "time_slot_id": "integer, not null, foreign key to time_slot(id)",
+        "provider_id": "integer, not null, foreign key to provider(id) (denormalized for queries)",
+        "patient_name": "string, not null, max 150",
+        "patient_email": "string, not null, max 255",
+        "patient_phone": "string, not null, max 30",
+        "patient_notes": "text, nullable",
+        "status": "string, not null, max 20, default 'booked' (booked, cancelled, completed, no_show)",
+        "confirmation_token": "string, not null, unique, max 64 (URL-safe token for patient self-service)",
+        "booked_at": "datetime, not null, default CURRENT_TIMESTAMP",
+        "cancelled_at": "datetime, nullable",
+        "cancelled_by": "string, nullable, max 20 (patient|staff)",
+        "completed_at": "datetime, nullable"
+      },
+      "relations": [
+        "time_slot: many-to-one",
+        "provider: many-to-one"
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/availability",
+      "summary": "List available (bookable) time slots for a date range, optionally filtered by provider and service type",
+      "request": {
+        "query": {
+          "from": "string, required, ISO date (YYYY-MM-DD)",
+          "to": "string, required, ISO date (YYYY-MM-DD)",
+          "provider_id": "integer, optional",
+          "service_type": "string, optional"
+        }
+      },
+      "response": {
+        "200": {
+          "slots": [
+            {
+              "id": "integer",
+              "provider_id": "integer",
+              "provider_name": "string",
+              "provider_role": "string",
+              "start_at": "string, ISO datetime with timezone",
+              "end_at": "string, ISO datetime with timezone",
+              "service_type": "string",
+              "available_spots": "integer (max_patients - booked_count)"
+            }
+          ]
+        }
+      },
+      "errors": [
+        "400: invalid date format or range",
+        "404: provider not found"
+      ],
+      "auth": false
+    },
+    {
+      "method": "POST",
+      "path": "/appointments",
+      "summary": "Book an available time slot",
+      "request": {
+        "body": {
+          "time_slot_id": "integer, required",
+          "patient_name": "string, required, max 150",
+          "patient_email": "string, required, max 255, email format",
+          "patient_phone": "string, required, max 30",
+          "patient_notes": "string, optional, max 1000"
+        }
+      },
+      "response": {
+        "201": {
+          "appointment": {
+            "id": "integer",
+            "confirmation_token": "string",
+            "provider_name": "string",
+            "start_at": "string, ISO datetime",
+            "end_at": "string, ISO datetime",
+            "service_type": "string",
+            "patient_name": "string",
+            "patient_email": "string",
+            "patient_phone": "string",
+            "status": "string"
+          }
+        }
+      },
+      "errors": [
+        "400: validation error",
+        "404: slot not found",
+        "409: slot no longer available (fully booked or blocked)",
+        "422: slot in the past"
+      ],
+      "auth": false
+    },
+    {
+      "method": "GET",
+      "path": "/appointments/{confirmation_token}",
+      "summary": "Retrieve appointment details by confirmation token (patient self-service)",
+      "request": {
+        "path": {
+          "confirmation_token": "string, required"
+        }
+      },
+      "response": {
+        "200": {
+          "appointment": {
+            "id": "integer",
+            "confirmation_token": "string",
+            "provider_name": "string",
+            "start_at": "string, ISO datetime",
+            "end_at": "string, ISO datetime",
+            "service_type": "string",
+            "patient_name": "string",
+            "patient_email": "string",
+            "patient_phone": "string",
+            "patient_notes": "string",
+            "status": "string"
+          }
+        }
+      },
+      "errors": [
+        "404: appointment not found"
+      ],
+      "auth": false
+    },
+    {
+      "method": "DELETE",
+      "path": "/appointments/{confirmation_token}",
+      "summary": "Cancel appointment by confirmation token (patient self-service)",
+      "request": {
+        "path": {
+          "confirmation_token": "string, required"
+        },
+        "body": {
+          "patient_email": "string, required, must match appointment"
+        }
+      },
+      "response": {
+        "200": {
+          "message": "Appointment cancelled",
+          "appointment_id": "integer"
+        }
+      },
+      "errors": [
+        "400: email mismatch",
+        "404: appointment not found",
+        "409: appointment already cancelled or completed"
+      ],
+      "auth": false
+    },
+    {
+      "method": "GET",
+      "path": "/staff/slots",
+      "summary": "Staff: list all time slots (bookable, booked, blocked) for a date range with booking counts",
+      "request": {
+        "query": {
+          "from": "string, required, ISO date",
+          "to": "string, required, ISO date",
+          "provider_id": "integer, optional",
+          "include_blocked": "boolean, optional, default true"
+        }
+      },
+      "response": {
+        "200": {
+          "slots": [
+            {
+              "id": "integer",
+              "provider_id": "integer",
+              "provider_name": "string",
+              "start_at": "string, ISO datetime",
+              "end_at": "string, ISO datetime",
+              "service_type": "string",
+              "is_recurring": "boolean",
+              "recurrence_rule": "string",
+              "is_blocked": "boolean",
+              "max_patients": "integer",
+              "booked_count": "integer",
+              "appointments": [
+                {
+                  "id": "integer",
+                  "patient_name": "string",
+                  "patient_email": "string",
+                  "status": "string",
+                  "confirmation_token": "string"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "errors": [
+        "400: invalid date range",
+        "401: invalid or missing API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "POST",
+      "path": "/staff/slots",
+      "summary": "Staff: create a time slot (single or recurring)",
+      "request": {
+        "body": {
+          "provider_id": "integer, required",
+          "start_at": "string, required, ISO datetime",
+          "end_at": "string, required, ISO datetime",
+          "service_type": "string, required, max 100",
+          "is_recurring": "boolean, optional, default false",
+          "recurrence_rule": "string, optional, required if is_recurring=true",
+          "recurrence_end": "string, optional, ISO datetime, required if is_recurring=true",
+          "is_blocked": "boolean, optional, default false",
+          "max_patients": "integer, optional, default 1"
+        }
+      },
+      "response": {
+        "201": {
+          "slots_created": "integer",
+          "slot_ids": [
+            "integer"
+          ]
+        }
+      },
+      "errors": [
+        "400: validation error (recurrence requires rule/end, end_at > start_at, slot duration > 0)",
+        "404: provider not found",
+        "409: overlapping slot for same provider",
+        "401: invalid API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/staff/slots/{slot_id}",
+      "summary": "Staff: update a time slot (non-recurring only; for recurring, delete and recreate)",
+      "request": {
+        "path": {
+          "slot_id": "integer, required"
+        },
+        "body": {
+          "start_at": "string, optional, ISO datetime",
+          "end_at": "string, optional, ISO datetime",
+          "service_type": "string, optional",
+          "is_blocked": "boolean, optional",
+          "max_patients": "integer, optional"
+        }
+      },
+      "response": {
+        "200": {
+          "message": "Slot updated",
+          "slot_id": "integer"
+        }
+      },
+      "errors": [
+        "400: validation error",
+        "404: slot not found",
+        "409: overlap with another slot",
+        "422: cannot modify recurring slot instance",
+        "401: invalid API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/staff/slots/{slot_id}",
+      "summary": "Staff: delete a time slot (cascades to future recurring instances if recurring parent)",
+      "request": {
+        "path": {
+          "slot_id": "integer, required"
+        },
+        "query": {
+          "delete_series": "boolean, optional, default false (if recurring parent)"
+        }
+      },
+      "response": {
+        "200": {
+          "message": "Slot(s) deleted",
+          "deleted_count": "integer"
+        }
+      },
+      "errors": [
+        "404: slot not found",
+        "409: slot has booked appointments (must cancel appointments first)",
+        "401: invalid API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/staff/appointments/{appointment_id}",
+      "summary": "Staff: update appointment status (cancel, complete, mark no-show) or reschedule to another slot",
+      "request": {
+        "path": {
+          "appointment_id": "integer, required"
+        },
+        "body": {
+          "status": "string, optional, enum [cancelled, completed, no_show]",
+          "new_slot_id": "integer, optional (for reschedule)"
+        }
+      },
+      "response": {
+        "200": {
+          "appointment": {
+            "id": "integer",
+            "status": "string",
+            "time_slot_id": "integer",
+            "provider_name": "string",
+            "start_at": "string",
+            "end_at": "string"
+          }
+        }
+      },
+      "errors": [
+        "400: validation error (cannot set both status and new_slot_id)",
+        "404: appointment or new slot not found",
+        "409: new slot not available or conflicts",
+        "422: invalid status transition",
+        "401: invalid API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "GET",
+      "path": "/staff/providers",
+      "summary": "Staff: list all providers",
+      "request": {},
+      "response": {
+        "200": {
+          "providers": [
+            {
+              "id": "integer",
+              "name": "string",
+              "role": "string",
+              "color": "string",
+              "is_active": "boolean"
+            }
+          ]
+        }
+      },
+      "errors": [
+        "401: invalid API key"
+      ],
+      "auth": true
+    },
+    {
+      "method": "POST",
+      "path": "/staff/providers",
+      "summary": "Staff: create a provider",
+      "request": {
+        "body": {
+          "name": "string, required",
+          "role": "string, required",
+          "color": "string, optional",
+          "is_active": "boolean, optional, default true"
+        }
+      },
+      "response": {
+        "201": {
+          "provider": {
+            "id": "integer",
+            "name": "string",
+            "role": "string",
+            "color": "string",
+            "is_active": "boolean"
+          }
+        }
+      },
+      "errors": [
+        "400: validation error",
+        "401: invalid API key"
+      ],
+      "auth": true
+    }
+  ],
+  "non_functional": [
+    "All datetime values stored in UTC, returned in ISO 8601 with timezone offset",
+    "SQLite database file path configurable via environment variable (default: ./data/clinic.db)",
+    "API key for staff endpoints passed via 'X-API-Key' header, validated against env var STAFF_API_KEY",
+    "Confirmation tokens are cryptographically random (secrets.token_urlsafe(32))",
+    "Database schema initialized on startup via CREATE TABLE IF NOT EXISTS",
+    "Indexes on time_slot(start_at, provider_id), appointment(confirmation_token), appointment(time_slot_id)",
+    "Concurrency: SQLite WAL mode enabled; FastAPI runs single-process (no horizontal scaling needed for small clinic)",
+    "Input validation via Pydantic v2 on all request bodies and query params",
+    "Error responses follow consistent shape: { \"detail\": \"message\", \"code\": \"ERROR_CODE\" }",
+    "CORS enabled for local frontend development (configurable origins)",
+    "Request logging via middleware (method, path, status, duration)"
+  ],
+  "open_questions": [
+    "Should patients be able to reschedule their own booking (not just cancel)?",
+    "Are there multiple clinic locations, or just one?",
+    "Should the system send email/SMS confirmations and reminders? If so, via what provider?",
+    "Is there a need for patient accounts (login/password) or is token-based sufficient?",
+    "What timezone should the clinic operate in? (Default assumption: clinic local timezone, stored as UTC)",
+    "Are there different appointment durations per service type, or is slot length flexible?",
+    "Should staff be able to add/edit patient notes on an appointment?",
+    "Is there a need for waitlist functionality when slots are full?",
+    "Should recurring slots support exceptions (skip specific dates)?",
+    "What is the retention policy for cancelled/completed appointments?"
+  ]
+}
