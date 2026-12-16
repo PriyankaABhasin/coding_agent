@@ -44,14 +44,14 @@ class Agent(ABC):
     @abstractmethod
     def parse(self, data: dict) -> Any: ...
 
-    def full_system_prompt(self) -> str:
+    def full_system_prompt(self, extra: str = "") -> str:
         # Loaded per call (not cached at import) and raises if a skill is missing:
         # an agent must never run without the skills it requires.
         skills = [load_skill(n).prompt(self.skill_playbooks) for n in self.required_skills]
-        return "\n\n".join([self.system_prompt, *skills])
+        return "\n\n".join([self.system_prompt, extra, *skills]) if extra else "\n\n".join([self.system_prompt, *skills])
 
-    def ask(self, user_prompt: str) -> Any:
-        system = self.full_system_prompt()
+    def ask(self, user_prompt: str, extra_system: str = "") -> Any:
+        system = self.full_system_prompt(extra_system)
         messages = [{"role": "user", "content": user_prompt}]
         last_err = ""
         for _ in range(self.max_attempts):

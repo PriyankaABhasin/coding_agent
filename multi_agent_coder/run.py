@@ -1,4 +1,4 @@
-"""CLI: brief -> architect -> backend.   python run.py "brief text" -o out/"""
+"""CLI: brief -> architect -> backend -> run-and-test (verify + repair).   python run.py "brief text" -o out/"""
 from __future__ import annotations
 
 import argparse
@@ -18,6 +18,9 @@ def main() -> None:
     ap.add_argument("--model", help="e.g. deepseek/deepseek-v4-pro or z-ai/glm-5.3 (OpenRouter), or a Claude model id")
     ap.add_argument("--max-tokens", type=int, help="max output tokens per call (OpenRouter reserves credit for this up front)")
     ap.add_argument("--spec", help="reuse an existing architecture.json instead of running the architect")
+    ap.add_argument("--no-verify", action="store_true",
+                    help="skip running the generated backend (verification executes model-written code, unsandboxed)")
+    ap.add_argument("--verify-rounds", type=int, default=2, help="max repair rounds after a failed verification")
     ap.add_argument("--design-only", action="store_true", help="stop after the architecture spec")
     a = ap.parse_args()
 
@@ -36,8 +39,18 @@ def main() -> None:
     (out / "architecture.md").write_text(spec.to_markdown())
     if a.design_only:
         return
-    files = BackendAgent(llm).build(spec, out / "backend")
+    backend = BackendAgent(llm)
+    files = backend.build(spec, out / "backend")
     print(f"backend: wrote {len(files)} files to {out / 'backend'}")
+    if a.no_verify:
+        return
+    from verify.repair import verify_and_repair
+    print("verify: installing, booting and testing the generated backend (runs model-written code)")
+    result, reports = verify_and_repair(backend, spec, out / "backend", rounds=a.verify_rounds)
+    (out / "verification.md").write_text("# Verification\n\n" + "\n".join(reports))
+    print(f"verify: {'PASS' if result.ok else 'FAIL'} (details in {out / 'verification.md'})")
+    if not result.ok:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

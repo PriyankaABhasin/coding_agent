@@ -51,6 +51,29 @@ git submodule update --init --recursive
 - The graph is written to `graphify-out/` in the indexed repo (git-ignored here); `.graphifyignore` excludes `vendor/`.
 - Optional: `graphify hook install` also rebuilds on commit, checkout and merge.
 
+## Run-and-test step (`verify/`)
+
+After the backend agent writes code, `run.py` actually runs it, then lets the agent repair what fails (default 2 rounds):
+
+1. create a venv (cached per `requirements.txt` hash) and `pip install` the project's dependencies;
+2. import the entrypoint, then boot it with uvicorn on a free port (a throwaway copy, so its database never touches the project);
+3. **spec conformance**: every method + path in the architecture spec must exist in the app's `/openapi.json`;
+4. **smoke**: send a minimal schema-valid request to every OpenAPI operation; any 5xx or crash fails;
+5. run the project's own `tests/` with pytest, if present.
+
+Failures (with server tracebacks) go back to the backend agent via `BackendAgent.repair`, which returns only the files it changes.
+Each round's report is written to `out/verification.md`; `run.py` exits non-zero if the final round still fails.
+The model declares how to boot the app in the optional `run` field of its output (`entrypoint`, `env`, `headers`).
+
+```bash
+python run.py "brief" -o out/ --verify-rounds 3   # more repair attempts
+python run.py "brief" -o out/ --no-verify         # skip the step
+```
+
+**Security:** verification executes model-written code and installs its dependencies from the network. The server and tests get a
+minimal environment (no API keys), but there is **no sandbox**. Run the pipeline in a container or VM you trust, or pass `--no-verify`.
+Only Python/ASGI backends are verified for now.
+
 ## Models and OpenRouter
 
 `run.py --model <id>` picks the model. An id with a provider prefix goes through OpenRouter (`OPENROUTER_API_KEY`), a bare Claude id goes to Anthropic (`ANTHROPIC_API_KEY`):
