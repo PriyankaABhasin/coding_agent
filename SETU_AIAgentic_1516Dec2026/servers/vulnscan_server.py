@@ -18,6 +18,7 @@ expose it. With --http on another host, name that host with --allowed-host (DNS-
 from __future__ import annotations
 
 import argparse
+import os
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -106,22 +107,30 @@ async def scan_python_source(source: str, ctx: Context, path: str = "snippet.py"
             "findings": findings, "errors": errors, "note": NOTE}
 
 
+# A request holds one file (at most core.MAX_BYTES) as JSON text, so this is generous but not open-ended.
+MAX_REQUEST_BYTES = 2 * core.MAX_BYTES + 10_000
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Python security-review connector (MCP).")
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP instead of stdio")
     parser.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1; there is no authentication")
-    parser.add_argument("--port", type=int, default=8000)
+    # PORT is how hosting platforms (Cloud Run, Fly.io, Render, Heroku) say where to listen.
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8000))
     parser.add_argument("--allowed-host", action="append", default=[], metavar="HOST[:PORT]",
-                        help="a Host header to accept besides localhost (repeatable), for a deployed server")
+                        help="a Host header to accept besides localhost (repeatable), for a deployed server. "
+                             "Also read from VULNSCAN_ALLOWED_HOSTS, comma separated.")
     args = parser.parse_args(argv)
+    from_env = [h.strip() for h in os.environ.get("VULNSCAN_ALLOWED_HOSTS", "").split(",") if h.strip()]
     if not args.http:
         mcp.run()
         return
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *args.allowed_host],
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *args.allowed_host, *from_env],
         allowed_origins=[])
-    mcp.run("streamable-http", host=args.host, port=args.port, transport_security=security)
+    mcp.run("streamable-http", host=args.host, port=args.port, transport_security=security,
+            max_request_body_size=MAX_REQUEST_BYTES)
 
 
 if __name__ == "__main__":

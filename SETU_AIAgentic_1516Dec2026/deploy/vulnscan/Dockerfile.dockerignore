@@ -1,0 +1,7 @@
+# Used instead of the project's .dockerignore for this image: everything is excluded except the
+# four files the Dockerfile copies, so nothing else can end up in the image by accident.
+*
+!servers/__init__.py
+!servers/vulnscan_core.py
+!servers/vulnscan_server.py
+!deploy/vulnscan/requirements.lock

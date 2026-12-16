@@ -21,7 +21,7 @@ claude mcp add --transport http vulnscan http://127.0.0.1:8000/mcp
 ```
 
 Claude on the web, desktop or mobile (Settings, Connectors, Add custom connector) and Cursor need
-a URL they can reach, so the server has to be deployed first (below).
+a URL they can reach, so the server has to be deployed first: see [deploy/vulnscan/README.md](../deploy/vulnscan/README.md).
 
 ## The four tools
 

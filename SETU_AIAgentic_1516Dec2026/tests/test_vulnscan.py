@@ -196,6 +196,17 @@ def test_http_mode_binds_to_localhost_by_default_and_checks_the_host_header(monk
     assert started["args"] == ("streamable-http",) and started["host"] == "127.0.0.1" and started["port"] == 8000
     security = started["transport_security"]
     assert security.enable_dns_rebinding_protection and "scan.example.com" in security.allowed_hosts
+    assert started["max_request_body_size"] < 1_000_000  # a request carries one file, not a download
+
+
+def test_a_hosting_platform_sets_the_port_and_hosts_through_the_environment(monkeypatch):
+    started = {}
+    monkeypatch.setattr(vulnscan_server.mcp, "run", lambda *a, **kw: started.update(kw))
+    monkeypatch.setenv("PORT", "8080")
+    monkeypatch.setenv("VULNSCAN_ALLOWED_HOSTS", "scan.example.com, scan.fly.dev ,")
+    vulnscan_server.main(["--http", "--host", "0.0.0.0"])
+    assert started["port"] == 8080 and started["host"] == "0.0.0.0"
+    assert {"scan.example.com", "scan.fly.dev"} <= set(started["transport_security"].allowed_hosts)
 
 
 def test_stdio_is_the_default(monkeypatch):
