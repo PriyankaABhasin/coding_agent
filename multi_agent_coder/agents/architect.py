@@ -72,7 +72,12 @@ class ArchitectureSpec:
             for rel in e.relations:
                 if rel.split(":")[0].strip() not in names:
                     raise ValueError(f"entity {e.name}: relation '{rel}' targets an unknown entity")
-        return cls(d["name"], d["summary"], d.get("stack", "Python 3.11 + FastAPI"),
+        stack = d.get("stack") or "Python 3.11 + FastAPI"
+        if isinstance(stack, list):  # some models return a list of technologies
+            stack = " + ".join(str(x) for x in stack)
+        if not isinstance(stack, str):
+            raise ValueError("'stack' must be a string such as 'Python 3.11 + FastAPI + PostgreSQL'")
+        return cls(d["name"], d["summary"], stack,
                    d["requirements"], d.get("user_flows", []), d.get("components", []),
                    entities, endpoints, d.get("non_functional", []), d.get("open_questions", []))
 

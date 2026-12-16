@@ -75,3 +75,10 @@ def test_backend_repairs_syntax_error_and_orm(tmp_path):
     assert "syntax error" in llm.calls[1][-1]["content"]
     assert "ORM" in llm.calls[2][-1]["content"]
     assert (tmp_path / "a.py").read_text() == "import sqlite3\n"
+
+
+def test_stack_list_is_joined_and_bad_stack_rejected():
+    assert ArchitectureSpec.from_dict(dict(SPEC, stack=["Python", "PostgreSQL"])).stack == "Python + PostgreSQL"
+    assert ArchitectureSpec.from_dict(SPEC).stack == "Python 3.11 + FastAPI"
+    with pytest.raises(ValueError, match="stack"):
+        ArchitectureSpec.from_dict(dict(SPEC, stack=5))
