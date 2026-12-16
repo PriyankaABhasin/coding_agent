@@ -8,3 +8,4 @@ __pycache__/
 *.egg-info/
 .coding_agent_runs/
 graphify-out/
+*.state.json

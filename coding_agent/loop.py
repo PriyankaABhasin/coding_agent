@@ -4,15 +4,22 @@ The loop is a manual tool-use loop on the Messages API. It is used for every age
 For the coder agent, it also runs quality gates (syntax check and project rules, both
 AST-based) when the model says it is done. If a gate finds problems, the problems go
 back to the model, and the loop continues. This repeats at most MAX_GATE_ROUNDS times.
+
+The loop is split into steps (docs/TEMPORAL_PLAN.md, phase 1). take_turn() does one turn and
+changes one AgentState. The state holds everything the run has done and is plain data, so it
+can be written to a JSON file after each turn and read back. run_agent() can start from a saved
+state. This is a resume without Temporal: if a run stops (for example, no credit), run it again
+from the last saved turn.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import anthropic
 
@@ -91,6 +98,106 @@ def _text_of(content: list[Any]) -> str:
     return "".join(b.text for b in content if getattr(b, "type", None) == "text").strip()
 
 
+STATE_VERSION = 1
+
+
+class StateError(ValueError):
+    """A saved state cannot be used: wrong file, wrong version, or the run already ended."""
+
+
+def _new_usage() -> dict[str, int]:
+    return {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+
+
+def _plain(block: Any) -> Any:
+    """One message block as plain data. The API returns objects; a saved state needs dicts.
+
+    The API accepts these dicts back as they are, so a block that was saved and loaded works
+    the same as the original. Thinking blocks keep their signature."""
+    if isinstance(block, dict):
+        return block
+    if hasattr(block, "model_dump"):  # the SDK's blocks
+        return block.model_dump(exclude_none=True, mode="json")
+    return {k: v for k, v in vars(block).items() if v is not None}  # any other plain object
+
+
+@dataclass
+class AgentState:
+    """Everything one run has done so far. Plain data, so it can go to a JSON file and back.
+
+    Save it only between turns. At that point every tool call in `messages` has its result,
+    so the conversation is valid to send again. The workspace is not part of the state: a run
+    continues in the same workspace, where the files it wrote are still present."""
+    agent: str
+    messages: list[dict[str, Any]]
+    turns: int = 0  # turns that got an answer from the model
+    gate_rounds: int = 0
+    final_text: str = ""
+    written: list[str] = field(default_factory=list)  # in the order they were first written
+    called: list[str] = field(default_factory=list)  # tools that ran without an error
+    usage: dict[str, int] = field(default_factory=_new_usage)
+    ended: bool = False  # True when more turns cannot help (done, failed, refused). Not for no credit.
+
+    @classmethod
+    def new(cls, agent: str, user_message: str) -> "AgentState":
+        return cls(agent=agent, messages=[{"role": "user", "content": user_message}])
+
+    def to_dict(self) -> dict[str, Any]:
+        messages = [{**m, "content": [_plain(b) for b in m["content"]]} if isinstance(m["content"], list) else dict(m)
+                    for m in self.messages]
+        return {"version": STATE_VERSION, "agent": self.agent, "messages": messages, "turns": self.turns,
+                "gate_rounds": self.gate_rounds, "final_text": self.final_text, "written": list(self.written),
+                "called": list(self.called), "usage": dict(self.usage), "ended": self.ended}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "AgentState":
+        if not isinstance(data, dict) or data.get("version") != STATE_VERSION:
+            raise StateError(f"this is not a saved run state of version {STATE_VERSION}.")
+        try:
+            return cls(agent=data["agent"], messages=list(data["messages"]), turns=data["turns"],
+                       gate_rounds=data["gate_rounds"], final_text=data["final_text"], written=list(data["written"]),
+                       called=list(data["called"]), usage={**_new_usage(), **data["usage"]}, ended=data["ended"])
+        except (KeyError, TypeError) as error:
+            raise StateError(f"the saved run state is damaged: {error!r}.") from error
+
+    def save(self, path: str | Path) -> None:
+        """Write the state to `path`. The file is complete or it is not changed: a crash during
+        the write cannot damage the last good state."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_text(json.dumps(self.to_dict(), default=str), encoding="utf-8")
+        os.replace(temporary, target)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "AgentState":
+        try:
+            return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError) as error:
+            raise StateError(f"cannot read the run state {path}: {error}") from error
+
+
+class Outcome(NamedTuple):
+    """How a run ended. `final` is False when the run can continue later (no credit, turn limit, stop)."""
+    status: str
+    error: str | None = None
+    final: bool = False
+
+
+@dataclass
+class _Run:
+    """What does not change while a run goes on: the agent, the client and the request settings."""
+    spec: AgentSpec
+    client: Any
+    model: str
+    max_tokens: int
+    emit: EventHandler
+    root: Path
+    schemas: dict[str, Any]
+    api_tools: list[dict[str, Any]]
+    claude_only: dict[str, Any]
+
+
 def run_agent(
     spec: AgentSpec,
     user_message: str,
@@ -104,143 +211,170 @@ def run_agent(
     compat: bool = False,
     cancel: Any | None = None,  # a threading.Event. When it is set, the run stops before its next turn.
     on_event: EventHandler | None = None,
+    state: AgentState | None = None,  # continue this saved run. `user_message` is then not used.
+    on_state: Callable[[AgentState], None] | None = None,  # called after each turn, and at the end
 ) -> RunResult:
+    if state is not None:
+        if state.agent != spec.name:
+            raise StateError(f"this state is for the '{state.agent}' agent, not '{spec.name}'.")
+        if state.ended:
+            raise StateError("this run already ended. There is nothing to continue.")
     client = client or anthropic.Anthropic()
     emit = on_event or (lambda kind, data: None)
-    result = RunResult(status="stopped")
+    resumed_from = state.turns if state is not None else None
+    state = state or AgentState.new(spec.name, user_message)
 
     definitions = spec.definitions()
-    schemas = {d["name"]: d["input_schema"] for d in definitions}
     # eager_input_streaming: tool inputs (file contents) stream as they are written.
     # compat=True is for models that are not Claude models: they get none of the Claude-only fields.
     api_tools = [dict(d) if compat else {**d, "eager_input_streaming": True} for d in definitions]
     claude_only = {} if compat else {
         "thinking": {"type": "adaptive"}, "output_config": {"effort": effort}, "cache_control": {"type": "ephemeral"},
     }
-    messages: list[dict[str, Any]] = [{"role": "user", "content": user_message}]
-    written: dict[str, None] = {}  # ordered set
-    called: set[str] = set()  # tools that ran without an error
-
-    def execute(name: str, tool_input: Any) -> ToolResult:
-        if name not in schemas:
-            return ToolResult(f"Unknown tool: {name}. Your tools: {', '.join(schemas)}.", is_error=True)
-        problem = validate_input(schemas[name], tool_input)
-        if problem:
-            return ToolResult(f"Invalid input for {name}: {problem}", is_error=True)
-        if name in spec.extra_tools:
-            try:
-                return ToolResult(spec.extra_tools[name][1](**tool_input))
-            except Exception as error:  # a tool failure goes back to the model
-                return ToolResult(str(error), is_error=True)
-        return run_tool(name, tool_input)
 
     with use_workspace(workspace) as root, graph.watching(root):
-        emit("start", {"agent": spec.name, "model": model, "workspace": str(root)})
-        for turn in range(1, max_turns + 1):
-            if cancel is not None and cancel.is_set():
-                return _finish(result, written, "stopped", "stopped by the user.", emit)
-            result.turns = turn
-            try:
-                with client.messages.stream(
-                    model=model,
-                    max_tokens=max_tokens,
-                    system=spec.system_prompt,
-                    tools=api_tools,
-                    messages=messages,
-                    **claude_only,
-                ) as stream:
-                    _relay_deltas(stream, emit)  # the page shows the text as it is written
-                    response = stream.get_final_message()
-            except anthropic.RateLimitError:
-                return _finish(result, written, "api_error", "rate limited. Wait and run again.", emit)
-            except anthropic.APIConnectionError:
-                return _finish(result, written, "api_error", "could not reach the API.", emit)
-            except anthropic.APIStatusError as error:
-                return _finish(result, written, "api_error", f"API error, HTTP status {error.status_code}: {error.message}", emit)
+        run = _Run(spec, client, model, max_tokens, emit, root,
+                   {d["name"]: d["input_schema"] for d in definitions}, api_tools, claude_only)
+        emit("start", {"agent": spec.name, "model": model, "workspace": str(root),
+                       **({"resumed_from_turn": resumed_from} if resumed_from is not None else {})})
+        while True:
+            if state.turns >= max_turns:
+                outcome = Outcome("max_turns", f"reached the limit of {max_turns} turns.")
+            elif cancel is not None and cancel.is_set():
+                outcome = Outcome("stopped", "stopped by the user.")
+            else:
+                outcome = take_turn(run, state)
+            if outcome is not None:
+                break
+            if on_state:
+                on_state(state)  # between turns: the one safe moment to save
+        state.ended = outcome.final
+        if on_state:
+            on_state(state)
+        return _finish(state, outcome, emit)
 
-            for key in result.usage:
-                result.usage[key] += getattr(response.usage, key, 0) or 0
-            emit("turn", {"turn": turn, "stop_reason": response.stop_reason, "usage": dict(result.usage)})
 
-            if response.stop_reason == "refusal":
-                category = getattr(getattr(response, "stop_details", None), "category", None)
-                result.final_text = _text_of(response.content)
-                return _finish(result, written, "refused", f"the model declined the request (category: {category}).", emit)
+def _execute(run: _Run, name: str, tool_input: Any) -> ToolResult:
+    if name not in run.schemas:
+        return ToolResult(f"Unknown tool: {name}. Your tools: {', '.join(run.schemas)}.", is_error=True)
+    problem = validate_input(run.schemas[name], tool_input)
+    if problem:
+        return ToolResult(f"Invalid input for {name}: {problem}", is_error=True)
+    if name in run.spec.extra_tools:
+        try:
+            return ToolResult(run.spec.extra_tools[name][1](**tool_input))
+        except Exception as error:  # a tool failure goes back to the model
+            return ToolResult(str(error), is_error=True)
+    return run_tool(name, tool_input)
 
-            # PLAN: what the model thought and said before it acts.
-            for block in response.content:
-                kind = getattr(block, "type", None)
-                if kind == "thinking" and getattr(block, "thinking", ""):
-                    emit("think", {"turn": turn, "text": _preview(block.thinking, 1500)})
-                elif kind == "text" and block.text.strip() and response.stop_reason != "end_turn":
-                    emit("plan", {"turn": turn, "text": _preview(block.text, 1500)})
-            messages.append({"role": "assistant", "content": response.content})
-            tool_calls = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
 
-            if response.stop_reason == "max_tokens":
-                if tool_calls:  # the last call can be cut. Do not run it.
-                    cut = [{"type": "tool_result", "tool_use_id": c.id, "is_error": True,
-                            "content": "Your output reached the length limit before this call was complete. "
-                                       "Do not run it again with the same size. Write smaller pieces."} for c in tool_calls]
-                    messages.append({"role": "user", "content": cut})
-                else:
-                    messages.append({"role": "user", "content": "Your output reached the length limit. Continue from where you stopped."})
-                continue
+def take_turn(run: _Run, state: AgentState) -> Outcome | None:
+    """One turn: ask the model, then act on its answer. Changes `state`.
 
-            if response.stop_reason == "pause_turn":
-                continue
+    Returns None when the run goes on, or the Outcome when it is over. A turn that fails with an
+    API error changes nothing in `state`, so the same turn can be tried again later."""
+    emit, turn = run.emit, state.turns + 1
+    try:
+        with run.client.messages.stream(
+            model=run.model,
+            max_tokens=run.max_tokens,
+            system=run.spec.system_prompt,
+            tools=run.api_tools,
+            messages=state.messages,
+            **run.claude_only,
+        ) as stream:
+            _relay_deltas(stream, emit)  # the page shows the text as it is written
+            response = stream.get_final_message()
+    except anthropic.RateLimitError:
+        return Outcome("api_error", "rate limited. Wait and run again.")
+    except anthropic.APIConnectionError:
+        return Outcome("api_error", "could not reach the API.")
+    except anthropic.APIStatusError as error:
+        return Outcome("api_error", f"API error, HTTP status {error.status_code}: {error.message}")
 
-            if response.stop_reason == "tool_use":
-                results = []
-                for call in tool_calls:
-                    emit("act", {"turn": turn, "name": call.name, "input": _summary(call.input)})  # ACT
-                    started = time.monotonic()
-                    outcome = execute(call.name, call.input)
-                    emit("observe", {"turn": turn, "name": call.name, "is_error": outcome.is_error,  # OBSERVE
-                                     "ms": int((time.monotonic() - started) * 1000), "text": _preview(outcome.content, 700)})
-                    if call.name in WRITE_TOOLS and not outcome.is_error:
-                        path = (call.input or {}).get("path")
-                        if isinstance(path, str):
-                            written.setdefault(path)
-                    if not outcome.is_error:
-                        called.add(call.name)
-                    emit("tool", {"name": call.name, "input": _summary(call.input), "is_error": outcome.is_error})
-                    block: dict[str, Any] = {"type": "tool_result", "tool_use_id": call.id, "content": _truncate(outcome.content)}
-                    if outcome.is_error:
-                        block["is_error"] = True
-                    results.append(block)
-                messages.append({"role": "user", "content": results})
-                continue
+    state.turns = turn
+    for key in state.usage:
+        state.usage[key] += getattr(response.usage, key, 0) or 0
+    emit("turn", {"turn": turn, "stop_reason": response.stop_reason, "usage": dict(state.usage)})
 
-            if response.stop_reason == "end_turn":
-                result.final_text = _text_of(response.content)
-                problems: list[str] = []
-                missing = [t for t in spec.required_tools if t not in called]
-                if missing:
-                    problems.append("You did not use the required tool(s): " + ", ".join(missing)
-                                    + ". Use them now, as your instructions say. Then give your final message again.")
-                if result.gate_rounds < MAX_GATE_ROUNDS:
-                    for gate in spec.gates:
-                        problems += gate(root)
-                if missing and result.gate_rounds >= MAX_GATE_ROUNDS:
-                    return _finish(result, written, "failed", "the agent did not use the required tool(s): " + ", ".join(missing), emit)
-                if problems:
-                    result.gate_rounds += 1
-                    emit("gate", {"round": result.gate_rounds, "problems": problems})
-                    messages.append({"role": "user", "content": (
-                        "The automatic checks found problems. Fix each one. Then give your final message again.\n\n"
-                        + "\n\n".join(problems))})
-                    continue
-                if spec.report_file and result.final_text:
-                    (root / spec.report_file).write_text(result.final_text + "\n", encoding="utf-8")
-                    written.setdefault(spec.report_file)
-                return _finish(result, written, "done", None, emit)
+    if response.stop_reason == "refusal":
+        category = getattr(getattr(response, "stop_details", None), "category", None)
+        state.final_text = _text_of(response.content)
+        return Outcome("refused", f"the model declined the request (category: {category}).", final=True)
 
-            # any other stop reason, for example model_context_window_exceeded
-            result.final_text = _text_of(response.content)
-            return _finish(result, written, "stopped", f"stopped with reason '{response.stop_reason}'.", emit)
+    # PLAN: what the model thought and said before it acts.
+    for block in response.content:
+        kind = getattr(block, "type", None)
+        if kind == "thinking" and getattr(block, "thinking", ""):
+            emit("think", {"turn": turn, "text": _preview(block.thinking, 1500)})
+        elif kind == "text" and block.text.strip() and response.stop_reason != "end_turn":
+            emit("plan", {"turn": turn, "text": _preview(block.text, 1500)})
+    state.messages.append({"role": "assistant", "content": response.content})
+    tool_calls = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
 
-        return _finish(result, written, "max_turns", f"reached the limit of {max_turns} turns.", emit)
+    if response.stop_reason == "max_tokens":
+        if tool_calls:  # the last call can be cut. Do not run it.
+            cut = [{"type": "tool_result", "tool_use_id": c.id, "is_error": True,
+                    "content": "Your output reached the length limit before this call was complete. "
+                               "Do not run it again with the same size. Write smaller pieces."} for c in tool_calls]
+            state.messages.append({"role": "user", "content": cut})
+        else:
+            state.messages.append({"role": "user", "content": "Your output reached the length limit. Continue from where you stopped."})
+        return None
+
+    if response.stop_reason == "pause_turn":
+        return None
+
+    if response.stop_reason == "tool_use":
+        results = []
+        for call in tool_calls:
+            emit("act", {"turn": turn, "name": call.name, "input": _summary(call.input)})  # ACT
+            started = time.monotonic()
+            outcome = _execute(run, call.name, call.input)
+            emit("observe", {"turn": turn, "name": call.name, "is_error": outcome.is_error,  # OBSERVE
+                             "ms": int((time.monotonic() - started) * 1000), "text": _preview(outcome.content, 700)})
+            if call.name in WRITE_TOOLS and not outcome.is_error:
+                path = (call.input or {}).get("path")
+                if isinstance(path, str) and path not in state.written:
+                    state.written.append(path)
+            if not outcome.is_error and call.name not in state.called:
+                state.called.append(call.name)
+            emit("tool", {"name": call.name, "input": _summary(call.input), "is_error": outcome.is_error})
+            block: dict[str, Any] = {"type": "tool_result", "tool_use_id": call.id, "content": _truncate(outcome.content)}
+            if outcome.is_error:
+                block["is_error"] = True
+            results.append(block)
+        state.messages.append({"role": "user", "content": results})
+        return None
+
+    if response.stop_reason == "end_turn":
+        state.final_text = _text_of(response.content)
+        problems: list[str] = []
+        missing = [t for t in run.spec.required_tools if t not in state.called]
+        if missing:
+            problems.append("You did not use the required tool(s): " + ", ".join(missing)
+                            + ". Use them now, as your instructions say. Then give your final message again.")
+        if state.gate_rounds < MAX_GATE_ROUNDS:
+            for gate in run.spec.gates:
+                problems += gate(run.root)
+        if missing and state.gate_rounds >= MAX_GATE_ROUNDS:
+            return Outcome("failed", "the agent did not use the required tool(s): " + ", ".join(missing), final=True)
+        if problems:
+            state.gate_rounds += 1
+            emit("gate", {"round": state.gate_rounds, "problems": problems})
+            state.messages.append({"role": "user", "content": (
+                "The automatic checks found problems. Fix each one. Then give your final message again.\n\n"
+                + "\n\n".join(problems))})
+            return None
+        if run.spec.report_file and state.final_text:
+            (run.root / run.spec.report_file).write_text(state.final_text + "\n", encoding="utf-8")
+            if run.spec.report_file not in state.written:
+                state.written.append(run.spec.report_file)
+        return Outcome("done", None, final=True)
+
+    # any other stop reason, for example model_context_window_exceeded
+    state.final_text = _text_of(response.content)
+    return Outcome("stopped", f"stopped with reason '{response.stop_reason}'.", final=True)
 
 
 def _relay_deltas(stream: Any, emit: EventHandler) -> None:
@@ -285,11 +419,12 @@ def _summary(tool_input: Any) -> dict[str, Any]:
     return short
 
 
-def _finish(result: RunResult, written: dict[str, None], status: str, error: str | None, emit: EventHandler) -> RunResult:
-    result.status = status
-    result.error = error
-    result.files_written = list(written)
-    emit("done", {"status": status, "error": error, "turns": result.turns, "files": len(result.files_written), "usage": dict(result.usage)})
+def _finish(state: AgentState, outcome: Outcome, emit: EventHandler) -> RunResult:
+    result = RunResult(status=outcome.status, final_text=state.final_text, turns=state.turns,
+                       files_written=list(state.written), gate_rounds=state.gate_rounds,
+                       usage=dict(state.usage), error=outcome.error)
+    emit("done", {"status": outcome.status, "error": outcome.error, "turns": result.turns,
+                  "files": len(result.files_written), "usage": dict(result.usage)})
     return result
 
 

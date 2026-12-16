@@ -1,6 +1,6 @@
 # Plan: durable agents with Temporal
 
-Status: plan only. Nothing is implemented. This file answers "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped".
+Status: plan. Phase 1 is built (`AgentState`, `take_turn`, `--state-file` and `--resume`: see Prompt 18 in `PROMPT_LOG.md`). Phases 2 and later are not. This file answers "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped".
 
 ## 1. The problem, from the live runs
 

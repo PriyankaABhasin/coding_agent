@@ -175,3 +175,15 @@ Every decision made in this project, in order, with the reason. Updated and comm
 - **D118. Proposed design (not yet approved):** one `RunWorkflow`, one child `AgentWorkflow` per agent, one activity per model turn and per tool call, state saved after each step, large data (messages, files, PRDs) in a store and not in the Temporal history, `OutOfCredits` as a pause that waits for a `resume` signal, and a failed parallel agent that waits for the user's choice. 7 open decisions are listed in section 11 of the plan.
 - **D119. Temporal is for the agent system only.** The apps that the system builds still use Celery with Redis (`architecture.md`).
 - **D120. The first step is a refactor with no Temporal:** split `loop.py` into pure steps with a serialisable state. It also gives a cheap resume for the CLI.
+
+## Prompt 18 — Phase 1 of the Temporal plan
+
+- **D121. Phase 1 is built, and it has no Temporal in it.** `loop.run_agent` is now a `while` over `take_turn()`, and everything a run has done is in one `AgentState` (messages, turn count, gate rounds, files written, tools called, usage). *Source: user ("proceed"), D120. Why: it gives a cheap resume for the CLI now, and the same step function is what the Temporal activities will call.*
+- **D122. The state is plain JSON and is saved only between turns.** At that point every tool call has its result, so the conversation is valid to send again. The file is written to a temporary file and then renamed, so a crash during the write cannot damage the last good state. The SDK's message blocks are saved as dicts (a thinking block keeps its signature).
+- **D123. A turn that fails with an API error changes nothing in the state and is not counted.** After the top-up, `--resume` sends the same turn again. This is the no-credit case that started the plan.
+- **D124. `ended` marks a run that more turns cannot help:** done, failed (required tool missing), refused, or stopped for another reason. No credit, the turn limit and a stop by the user are not final: the run can continue (for the turn limit, with a larger `--max-turns`).
+- **D125. The CLI never replaces an existing state file by accident.** A new run with a `--state-file` that exists is refused. `--resume` of a run that ended is refused. A state belongs to one agent. *Why: the state file may be the only copy of a long, paid run.*
+- **D126. The workspace is not part of the state.** A resumed run must use the same `--workspace`, where the files it wrote are still present.
+- **D127. A state file holds the PRDs and the file contents the agent read, so it is as sensitive as the workspace.** `*.state.json` is in `.gitignore`. No redaction or encryption yet; that is a Temporal-phase item (section 5 of the plan).
+- **D128. This copy of the project is in `PriyankaABhasin/coding_agent`.** It was imported as a snapshot (commit "Import the multi-agent coding_agent project"), without the `vendor/awesome-design-md` submodule. Until `git submodule update --init --depth 1 vendor/awesome-design-md` is run, the frontend agent and the tests that need the design library cannot run.
+

@@ -4,6 +4,10 @@ Examples
   python -m coding_agent --agent coder --prds prds/ --workspace build/
   python -m coding_agent --agent orchestrator --prds prds/ --workspace prds/ --task "Reconcile these PRDs."
   python -m coding_agent --agent frontend --workspace prds/ --task "Write the Frontend PRD." --prds prds/product.md
+
+Resume after a stop (for example, no credit left). The state is saved after every turn:
+  python -m coding_agent --agent coder --prds prds/ --workspace build/ --state-file build.state.json
+  python -m coding_agent --agent coder --workspace build/ --state-file build.state.json --resume
 """
 
 from __future__ import annotations
@@ -21,7 +25,8 @@ from .design_library import DesignLibraryError
 
 def _print_event(kind: str, data: dict) -> None:
     if kind == "start":
-        print(f"[{data['agent']}] model {data['model']}, workspace {data['workspace']}")
+        again = f", continuing after turn {data['resumed_from_turn']}" if "resumed_from_turn" in data else ""
+        print(f"[{data['agent']}] model {data['model']}, workspace {data['workspace']}{again}")
     elif kind == "turn":
         u = data["usage"]
         print(f"  turn {data['turn']}: {data['stop_reason']}  (tokens in {u['input_tokens']}, out {u['output_tokens']}, cached {u['cache_read_input_tokens']})")
@@ -101,6 +106,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-turns", type=int, default=loop.DEFAULT_MAX_TURNS)
     parser.add_argument("--run-tests", action="store_true",
                         help="Give the coder agent the run_tests tool. It runs the generated tests on this computer.")
+    parser.add_argument("--state-file", default=None,
+                        help="Save the state of the run to this file after every turn. If the run stops, for example "
+                             "when the credit is used up, run the same command again with --resume.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue the run saved in --state-file, from its last turn. Use the same --agent and "
+                             "--workspace. --task and --prds are not needed. Use --max-turns to allow more turns.")
     parser.add_argument("--log-dir", default=".coding_agent_runs", help="Directory for the JSON-lines log of each run.")
     args = parser.parse_args(argv)
 
@@ -111,15 +122,32 @@ def main(argv: list[str] | None = None) -> int:
     if not args.agent:
         parser.error("--agent is required unless you use --build-graph or --watch-graph.")
 
-    task = args.task or (CODER_TASK if args.agent == "coder" else None)
-    if not task:
-        parser.error("--task is required for this agent.")
-    if args.agent == "coder" and not args.prds:
-        parser.error("the coder agent needs --prds.")
+    if args.resume and not args.state_file:
+        parser.error("--resume needs --state-file.")
+    state = None
+    message = ""
+    if args.resume:
+        try:
+            state = loop.AgentState.load(args.state_file)
+        except loop.StateError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    else:
+        # A new run must not replace the saved state of an earlier run: that state may be the only copy.
+        if args.state_file and Path(args.state_file).exists():
+            print(f"error: {args.state_file} already exists. Use --resume to continue that run, "
+                  "or delete the file to start again.", file=sys.stderr)
+            return 2
+        task = args.task or (CODER_TASK if args.agent == "coder" else None)
+        if not task:
+            parser.error("--task is required for this agent.")
+        if args.agent == "coder" and not args.prds:
+            parser.error("the coder agent needs --prds.")
 
     try:
         spec = get_agent(args.agent, run_tests=args.run_tests)
-        message = build_user_message(task, args.prds)
+        if not args.resume:
+            message = build_user_message(task, args.prds)
     except (PrdError, DesignLibraryError, ArchitectureError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -135,15 +163,24 @@ def main(argv: list[str] | None = None) -> int:
     except providers.ProviderError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    result = loop.run_agent(spec, message, args.workspace, client=client,
-                            model=providers.resolve_model(args.provider, args.model), effort=args.effort,
-                            max_turns=args.max_turns, max_tokens=args.max_tokens,
-                            compat=args.provider != "anthropic", on_event=handler)
+    save = (lambda current: current.save(args.state_file)) if args.state_file else None
+    try:
+        result = loop.run_agent(spec, message, args.workspace, client=client,
+                                model=providers.resolve_model(args.provider, args.model), effort=args.effort,
+                                max_turns=args.max_turns, max_tokens=args.max_tokens,
+                                compat=args.provider != "anthropic", on_event=handler,
+                                state=state, on_state=save)
+    except loop.StateError as error:  # the state is for another agent, or the run already ended
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     print(f"\nFiles written ({len(result.files_written)}):")
     for path in result.files_written:
         print(f"  {path}")
     if result.final_text:
         print("\n--- final message ---\n" + result.final_text)
+    if args.state_file and result.status in ("api_error", "max_turns", "stopped"):
+        print(f"\nThe state is saved in {args.state_file}. To continue from turn {result.turns}, run the same "
+              "command with --resume.", file=sys.stderr)
     return 0 if result.status == "done" else 1
 
 
