@@ -1,0 +1,151 @@
+"""Command line: run one agent.
+
+Examples
+  python -m coding_agent --agent coder --prds prds/ --workspace build/
+  python -m coding_agent --agent orchestrator --prds prds/ --workspace prds/ --task "Reconcile these PRDs."
+  python -m coding_agent --agent frontend --workspace prds/ --task "Write the Frontend PRD." --prds prds/product.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from . import loop, providers
+from .agents import PROMPT_FILES, ArchitectureError, get_agent
+from .prds import CODER_TASK, PrdError, build_user_message
+from .design_library import DesignLibraryError
+
+
+def _print_event(kind: str, data: dict) -> None:
+    if kind == "start":
+        print(f"[{data['agent']}] model {data['model']}, workspace {data['workspace']}")
+    elif kind == "turn":
+        u = data["usage"]
+        print(f"  turn {data['turn']}: {data['stop_reason']}  (tokens in {u['input_tokens']}, out {u['output_tokens']}, cached {u['cache_read_input_tokens']})")
+    elif kind == "tool":
+        flag = "ERROR " if data["is_error"] else ""
+        shown = data["input"].get("path") or data["input"].get("name") or data["input"].get("query") or ""
+        print(f"    {flag}{data['name']} {shown}")
+    elif kind == "gate":
+        print(f"  gate round {data['round']}: {len(data['problems'])} problem group(s) sent back to the model")
+    elif kind == "done":
+        print(f"[done] {data['status']}" + (f": {data['error']}" if data["error"] else ""))
+
+
+def _build_graph(workspace: Path) -> int:
+    from .tools import run_tool
+    from .tools.paths import use_workspace
+
+    if not workspace.is_dir():
+        print(f"error: workspace not found: {workspace}", file=sys.stderr)
+        return 2
+    with use_workspace(workspace):
+        result = run_tool("graph_build", {})
+    print(result.content, file=sys.stderr if result.is_error else sys.stdout)
+    return 2 if result.is_error else 0
+
+
+def _watch_graph(workspace: Path) -> int:
+    import os
+    import time
+
+    from .tools import graph
+    from .tools.paths import ToolError
+
+    if not workspace.is_dir():
+        print(f"error: workspace not found: {workspace}", file=sys.stderr)
+        return 2
+    root = workspace.resolve()
+    os.environ["CODING_AGENT_GRAPH_WATCH"] = "1"
+    try:
+        print(graph.build_graph(root))
+    except ToolError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if not graph.start_watcher(root):
+        print("error: the watcher did not start. Is the package 'watchdog' installed?", file=sys.stderr)
+        return 2
+    process = graph._WATCHERS[root]
+    print(f"Watching {root} (watcher pid {process.pid}). Log: {root / graph.GRAPH_DIR / 'watch.log'}. Press Ctrl+C to stop.", flush=True)
+    try:
+        while graph.watcher_running(root):
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        graph.stop_watcher(root)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="coding_agent", description="Run one agent of the multi-agent system.")
+    parser.add_argument("--agent", choices=sorted(PROMPT_FILES))
+    parser.add_argument("--build-graph", action="store_true",
+                        help="Build the knowledge graph of --workspace, print its size, and stop. No agent runs.")
+    parser.add_argument("--watch-graph", action="store_true",
+                        help="Build the knowledge graph of --workspace, then keep it current with a live watcher until Ctrl+C. No agent runs.")
+    parser.add_argument("--workspace", required=True, help="Directory where the agent reads and writes files. It is created if needed.")
+    parser.add_argument("--prds", nargs="*", default=[], help="PRD files or directories (.md) to give to the agent.")
+    parser.add_argument("--task", default=None, help="The task in words. The coder agent has a default task.")
+    parser.add_argument("--provider", default="anthropic", choices=["anthropic", "openrouter"],
+                        help="Where the model runs. 'openrouter' uses OPENROUTER_API_KEY and leaves out the Claude-only request fields.")
+    parser.add_argument("--env-file", default=None,
+                        help="A file to read the provider key from if it is not in the environment. Only the one key name is read.")
+    parser.add_argument("--model", default=loop.DEFAULT_MODEL,
+                        help="Model id. For openrouter you can use the short names: " + ", ".join(providers.OPENROUTER_MODELS) + ".")
+    parser.add_argument("--max-tokens", type=int, default=loop.DEFAULT_MAX_TOKENS)
+    parser.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--max-turns", type=int, default=loop.DEFAULT_MAX_TURNS)
+    parser.add_argument("--run-tests", action="store_true",
+                        help="Give the coder agent the run_tests tool. It runs the generated tests on this computer.")
+    parser.add_argument("--log-dir", default=".coding_agent_runs", help="Directory for the JSON-lines log of each run.")
+    args = parser.parse_args(argv)
+
+    if args.watch_graph:
+        return _watch_graph(Path(args.workspace))
+    if args.build_graph:
+        return _build_graph(Path(args.workspace))
+    if not args.agent:
+        parser.error("--agent is required unless you use --build-graph or --watch-graph.")
+
+    task = args.task or (CODER_TASK if args.agent == "coder" else None)
+    if not task:
+        parser.error("--task is required for this agent.")
+    if args.agent == "coder" and not args.prds:
+        parser.error("the coder agent needs --prds.")
+
+    try:
+        spec = get_agent(args.agent, run_tests=args.run_tests)
+        message = build_user_message(task, args.prds)
+    except (PrdError, DesignLibraryError, ArchitectureError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+    log = loop.jsonl_logger(Path(args.log_dir) / f"{args.agent}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl")
+
+    def handler(kind: str, data: dict) -> None:
+        _print_event(kind, data)
+        log(kind, data)
+
+    try:
+        client = providers.make_client(args.provider, args.env_file)
+    except providers.ProviderError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    result = loop.run_agent(spec, message, args.workspace, client=client,
+                            model=providers.resolve_model(args.provider, args.model), effort=args.effort,
+                            max_turns=args.max_turns, max_tokens=args.max_tokens,
+                            compat=args.provider != "anthropic", on_event=handler)
+    print(f"\nFiles written ({len(result.files_written)}):")
+    for path in result.files_written:
+        print(f"  {path}")
+    if result.final_text:
+        print("\n--- final message ---\n" + result.final_text)
+    return 0 if result.status == "done" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
