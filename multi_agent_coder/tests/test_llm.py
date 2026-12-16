@@ -69,3 +69,24 @@ def test_bad_replies(data, msg):
 def test_make_llm_routes_by_slug():
     assert isinstance(make_llm("deepseek/deepseek-v4-pro"), OpenRouterLLM)
     assert make_llm("z-ai/glm-5.3").model == "z-ai/glm-5.3"
+
+
+def test_stream_assembly_ignores_keepalives_and_joins_text():
+    lines = [b": OPENROUTER PROCESSING", b"", b'data: {"choices":[{"delta":{"content":"he"}}]}',
+             b'data: {"choices":[{"delta":{"content":"llo"},"finish_reason":"stop"}]}', b"data: [DONE]"]
+    out = llm.assemble_stream(lines)
+    assert out["choices"][0]["message"]["content"] == "hello" and out["choices"][0]["finish_reason"] == "stop"
+
+
+def test_stream_error_chunk_and_length():
+    assert "error" in llm.assemble_stream([b'data: {"error": {"message": "x"}}'])
+    out = llm.assemble_stream([b'data: {"choices":[{"delta":{"content":"a"},"finish_reason":"length"}]}'])
+    assert out["choices"][0]["finish_reason"] == "length"
+
+
+def test_connection_reset_is_a_retryable_network_error(monkeypatch):
+    def boom(*a, **k):
+        raise ConnectionResetError("reset")
+    monkeypatch.setattr(llm.urllib.request, "urlopen", boom)
+    with pytest.raises(LLMError, match="network error"):
+        llm._post("http://x", {}, {})

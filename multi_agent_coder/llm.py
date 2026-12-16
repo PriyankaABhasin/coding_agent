@@ -42,16 +42,44 @@ class LLMError(Exception):
     pass
 
 
-def _post(url: str, headers: dict, body: dict, timeout: int = 600) -> dict:
-    req = urllib.request.Request(url, json.dumps(body).encode(), headers, method="POST")
+def assemble_stream(lines) -> dict:
+    """Fold OpenRouter's server-sent events into one non-streaming-shaped response.
+
+    Streaming keeps the connection alive during long generations (a single 10-minute
+    request gets reset by proxies); keep-alive comments (': ...') are ignored."""
+    text, finish = [], None
+    for raw in lines:
+        line = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else raw.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        try:
+            chunk = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if "error" in chunk:
+            return {"error": chunk["error"]}
+        for choice in chunk.get("choices") or []:
+            text.append((choice.get("delta") or {}).get("content") or "")
+            finish = choice.get("finish_reason") or finish
+    return {"choices": [{"message": {"content": "".join(text)}, "finish_reason": finish}]}
+
+
+def _post(url: str, headers: dict, body: dict, timeout: int = 180) -> dict:
+    """`timeout` is per socket read, not for the whole generation."""
+    req = urllib.request.Request(url, json.dumps({**body, "stream": True}).encode(), headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
+            return assemble_stream(r)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
         raise LLMError(f"HTTP {e.code}: {detail}") from None
     except urllib.error.URLError as e:
         raise LLMError(f"network error: {e.reason}") from None
+    except OSError as e:  # connection reset, read timeout mid-stream
+        raise LLMError(f"network error: {e}") from None
 
 
 class OpenRouterLLM:
