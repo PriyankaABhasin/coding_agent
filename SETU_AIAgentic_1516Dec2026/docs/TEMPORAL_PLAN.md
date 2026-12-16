@@ -1,6 +1,6 @@
 # Plan: durable agents with Temporal
 
-Status: plan only. Nothing in this file is implemented. It answers: "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped?"
+Status: phases 1 and 2, and a first cut of 3 and 4, are built (see "Built so far" at the end). The rest is still plan. It answers: "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped?"
 
 It builds on Chapter 3 (`reviewer/temporal/`, [ch3_lab.md](ch3_lab.md)), which already runs the review as a workflow. This plan says what that layer still lacks.
 
@@ -178,3 +178,19 @@ Each phase can be merged and tested alone, and the system keeps working after ea
 - **The out-of-credit check depends on the provider's message text.** Mitigation: one function, one test per provider, and an unknown 400 stays non-retryable.
 
 Sources: [Temporal workflow execution limits](https://docs.temporal.io/workflow-execution/limits), [Python activity timeouts and heartbeats](https://docs.temporal.io/develop/python/activities/timeouts), [Python error handling](https://docs.temporal.io/develop/python/failure-detection).
+
+## Built so far
+
+Decisions taken as the recommended defaults: local checkpoint folder, pause and wait for `resume`, a failed specialist ends the report as `incomplete`, commit review first.
+
+| Phase | State |
+|---|---|
+| 1 | Done. `harness.run_agent` is `AgentContext`, `AgentState` and `step()`; `resume_agent` loops over `step`. |
+| 2 | Done. `llm.is_out_of_credit` and `llm.OutOfCredits`; `reviewer/checkpoint.py` (JSON, redacted, never overwritten, hash checked). |
+| 3 | Partly. The specialist activity saves a checkpoint each step, heartbeats its pointer, and continues from a pointer (from the workflow, or from a dead attempt's last heartbeat). It stays ONE activity per specialist (decision 2's smaller option), not one per model turn. `_call` reports an empty balance as `OutOfCredits`. |
+| 4 | Partly. `ReviewWorkflow` pauses an agent on `OutOfCredits` (`awaiting_funds`), waits for the `resume` signal or `--pause-timeout`, and runs it again from the checkpoint. No child workflows. |
+| 5 | Not started: per-finding verification (a pause during verify re-verifies everything), parallel children, `NEEDS_ATTENTION`, the shared token ceiling in the workflow. |
+| 6 | Started: `resume` command, `status` shows paused agents, `FAKE_NO_CREDIT` lab aid, lab section 6. |
+| 7, 8 | Not started. |
+
+Not verified: the workflow tests (`tests/test_temporal_workflow.py`, including two new ones) need Temporal's test server, which could not be downloaded where this was built, so they were skipped. The activity, checkpoint and loop tests ran and pass. Run the workflow tests wherever the server is reachable before relying on the pause and resume path.

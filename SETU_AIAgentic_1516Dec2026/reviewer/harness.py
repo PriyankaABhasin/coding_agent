@@ -268,109 +268,169 @@ def print_step(step: Step) -> None:
     print(f"    tokens in/out: {step.input_tokens}/{step.output_tokens}", file=out)
 
 
-# Topic 3: the loop.
+# Topic 3: the loop. Chapter 3, Topic 28: split in two so a crash can resume it.
+# step() makes ONE model call and runs its tools; run_agent() repeats step().
+# Everything that must survive a crash lives in AgentState; AgentContext holds
+# what can simply be rebuilt (prompt, tools, validator, client).
+@dataclass
+class AgentContext:
+    """What a run is configured with. It never changes during a run. `budget` and `hooks`
+    also carry counters, which reviewer/checkpoint.py saves and restores."""
+    system: str
+    registry: Registry
+    submit_spec: dict
+    validate: Callable[[Any], tuple[bool, str]]
+    budget: Budget
+    hooks: Hooks
+    client: Any
+    model: str
+    trim_keep: int | None = 4
+    context_limit: int | None = CONTEXT_LIMIT
+
+
+@dataclass
+class AgentState:
+    """What a run has done so far. A step boundary is the only safe place to save it:
+    every tool_use in `messages` has its tool_result by then."""
+    messages: list[dict]
+    labels: dict[str, str] = field(default_factory=dict)  # tool_use_id -> call label, for trim notes
+    repaired: bool = False  # has the model already used its one report retry?
+    run: Run = field(default_factory=Run)
+
+
+def make_context(system: str, registry: Registry, submit_spec: dict,
+                 validate: Callable[[Any], tuple[bool, str]], budget: Budget, hooks: Hooks,
+                 role: str = "review", trim_keep: int | None = 4,
+                 context_limit: int | None = CONTEXT_LIMIT) -> AgentContext:
+    """Build the context: the client and model for `role`, and the system prompt with the
+    Chapter 7 rule that blocks carrying this review's boundary are data."""
+    return AgentContext(system + injection.rule(), registry, submit_spec, validate, budget, hooks,
+                        llm.get_client(), llm.model(role), trim_keep, context_limit)
+
+
+def step(ctx: AgentContext, state: AgentState) -> Step | None:
+    """One turn: ask the model, run the tools it asks for, add the results to the conversation.
+
+    Sets state.run.stop_reason when the run is over. Returns the Step, or None when the run
+    stopped before any model call (budget gone, or the request cannot fit)."""
+    run, messages = state.run, state.messages
+    # Topic 4: check the budget BEFORE the call; the call is what costs.
+    reason = ctx.budget.exceeded()
+    if reason:
+        run.stop_reason = reason
+        return None
+    # Shrink old tool output (Topic 6), then check the request still fits (Topic 24).
+    if ctx.trim_keep is not None:
+        trim_context(messages, state.labels, keep=ctx.trim_keep)
+    request = {"model": ctx.model, "system": ctx.system,
+               "tools": ctx.registry.specs() + [ctx.submit_spec], "messages": messages}
+    if ctx.context_limit and not fits_context(ctx.client, request, state.labels, ctx.context_limit):
+        run.stop_reason = "context_overflow"
+        run.detail = f"input over {ctx.context_limit} tokens even after trimming to the last result"
+        return None
+    # One model call. A context overflow the guard missed still ends the run cleanly.
+    try:
+        response = llm.call_model(ctx.client, max_tokens=MAX_OUTPUT_TOKENS, **request)
+    except Exception as exc:
+        # Other API errors belong to the caller's retry policy (Chapter 3).
+        if not llm.is_context_overflow(exc):
+            raise
+        run.stop_reason, run.detail = "context_overflow", str(exc)[:200]
+        return None
+    # Pay for the call, and keep the model's whole reply in the conversation. Its
+    # content is a list of blocks: "text" blocks and "tool_use" blocks (id, name, input).
+    ctx.budget.charge(response.usage.input_tokens, response.usage.output_tokens)
+    run.tokens = ctx.budget.tokens
+    messages.append({"role": "assistant", "content": response.content})
+
+    # Record the step: the text is the model's stated plan, the tool_use blocks its actions.
+    text = " ".join(b.text for b in response.content if b.type == "text").strip()
+    taken = Step(len(run.steps) + 1, text, response.usage.input_tokens, response.usage.output_tokens)
+    run.steps.append(taken)
+    calls = [b for b in response.content if b.type == "tool_use"]
+    results: list[dict] = []
+    reason = None
+    # No tool call, or a reply cut short or refused: the run ends without a report.
+    if not calls or response.stop_reason in ("max_tokens", "refusal"):
+        # A cut-off or refused turn can carry half-written tool input: don't run it.
+        reason, run.detail = "stopped_without_report", f"model stop_reason={response.stop_reason}"
+        calls = []
+
+    # Run each requested call. Every tool_use needs a matching tool_result next turn.
+    for call in calls:
+        state.labels[call.id] = label(call.name, call.input)
+        taken.actions.append(state.labels[call.id])
+        # The submit tool is not run: its input IS the report, so we validate it.
+        if call.name == ctx.submit_spec["name"]:
+            ok, message = ctx.validate(call.input)
+            if ok:
+                run.report, reason = call.input, "submitted"
+                break
+            if state.repaired:  # exactly one repair attempt, then give up honestly
+                reason, run.detail = "invalid_report", message
+                break
+            # First failure: send the problems back as the tool result and let it retry.
+            state.repaired = True
+            output = (f"ERROR: report rejected: {message}. Fix these problems and call "
+                      f"{ctx.submit_spec['name']} again. This is your only retry.")
+            sent = output
+        # An ordinary tool: hooks first (may block it or stop the run), then the tool itself.
+        else:
+            try:
+                blocked = ctx.hooks.before_tool(call.name, call.input)
+            except LoopDetected as exc:
+                reason, run.detail = "loop_detected", str(exc)
+                break
+            # `blocked or ...`: use the hook's error if there is one, otherwise run the tool.
+            output = blocked or ctx.hooks.after_tool(call.name, ctx.registry.run(call.name, call.input))
+            # Chapter 7: what a tool returns is repository content: data, never instructions.
+            sent = output if blocked else injection.wrap(output, f"tool:{call.name}")
+        # A tool_result answers the tool_use with the same id; is_error tells the model it failed.
+        taken.observations.append(output)
+        results.append({"type": "tool_result", "tool_use_id": call.id,
+                        "content": sent, "is_error": output.startswith("ERROR")})
+
+    # Stop if anything above set a reason, else send all results back as the next user message.
+    if reason:
+        run.stop_reason = reason
+    else:
+        messages.append({"role": "user", "content": results})
+    return taken
+
+
+def resume_agent(ctx: AgentContext, state: AgentState, on_step: Callable[[Step], None] | None = None,
+                 trace: bool = False,
+                 on_checkpoint: Callable[[AgentContext, AgentState], None] | None = None) -> Run:
+    """Repeat step() until the run has a stop reason, and return the Run.
+
+    Works the same for a new state and one loaded from a checkpoint. `on_checkpoint` is called
+    at each step boundary of a run that is still going: the one safe moment to save it."""
+    while state.run.stop_reason is None:
+        taken = step(ctx, state)
+        if taken is not None:
+            if trace:
+                print_step(taken)
+            if on_step:
+                on_step(taken)
+        if state.run.stop_reason is None and on_checkpoint:
+            on_checkpoint(ctx, state)
+    return state.run
+
+
 def run_agent(system: str, task: str, registry: Registry, submit_spec: dict,
               validate: Callable[[Any], tuple[bool, str]], budget: Budget, hooks: Hooks,
               on_step: Callable[[Step], None] | None = None, trace: bool = False,
               role: str = "review", trim_keep: int | None = 4,
-              context_limit: int | None = CONTEXT_LIMIT) -> Run:
+              context_limit: int | None = CONTEXT_LIMIT,
+              on_checkpoint: Callable[[AgentContext, AgentState], None] | None = None,
+              restore: Callable[[AgentContext], AgentState] | None = None) -> Run:
     """Run the agent loop on `task` until a stop reason, and return the Run.
 
     The model must finish by calling `submit_spec`'s tool with input that `validate` accepts.
-    trim_keep=None turns trimming off; context_limit=None the guard."""
-    # Setup: client and model, the tool list the model sees (ours plus the submit tool),
-    # and a conversation that starts with the task as the first user message.
-    client, model = llm.get_client(), llm.model(role)
-    system += injection.rule()  # Chapter 7: blocks with this review's boundary are data
-    tools = registry.specs() + [submit_spec]
-    submit_name = submit_spec["name"]
-    messages: list[dict] = [{"role": "user", "content": task}]
-    labels: dict[str, str] = {}  # tool_use_id -> call label, used by trim_context's notes
-    run, repaired = Run(), False  # repaired: has the model already used its one report retry?
-
-    while True:
-        # Topic 4: check the budget BEFORE the call; the call is what costs.
-        reason = budget.exceeded()
-        if reason:
-            run.stop_reason = reason
-            return run
-        # Shrink old tool output (Topic 6), then check the request still fits (Topic 24).
-        if trim_keep is not None:
-            trim_context(messages, labels, keep=trim_keep)
-        request = {"model": model, "system": system, "tools": tools, "messages": messages}
-        if context_limit and not fits_context(client, request, labels, context_limit):
-            run.stop_reason = "context_overflow"
-            run.detail = f"input over {context_limit} tokens even after trimming to the last result"
-            return run
-        # One model call. A context overflow the guard missed still ends the run cleanly.
-        try:
-            response = llm.call_model(client, max_tokens=MAX_OUTPUT_TOKENS, **request)
-        except Exception as exc:
-            # Other API errors belong to the caller's retry policy (Chapter 3).
-            if not llm.is_context_overflow(exc):
-                raise
-            run.stop_reason, run.detail = "context_overflow", str(exc)[:200]
-            return run
-        # Pay for the call, and keep the model's whole reply in the conversation. Its
-        # content is a list of blocks: "text" blocks and "tool_use" blocks (id, name, input).
-        budget.charge(response.usage.input_tokens, response.usage.output_tokens)
-        run.tokens = budget.tokens
-        messages.append({"role": "assistant", "content": response.content})
-
-        # Record the step: the text is the model's stated plan, the tool_use blocks its actions.
-        text = " ".join(b.text for b in response.content if b.type == "text").strip()
-        step = Step(len(run.steps) + 1, text, response.usage.input_tokens, response.usage.output_tokens)
-        run.steps.append(step)
-        calls = [b for b in response.content if b.type == "tool_use"]
-        results: list[dict] = []
-        reason = None
-        # No tool call, or a reply cut short or refused: the run ends without a report.
-        if not calls or response.stop_reason in ("max_tokens", "refusal"):
-            # A cut-off or refused turn can carry half-written tool input: don't run it.
-            reason, run.detail = "stopped_without_report", f"model stop_reason={response.stop_reason}"
-            calls = []
-
-        # Run each requested call. Every tool_use needs a matching tool_result next turn.
-        for call in calls:
-            labels[call.id] = label(call.name, call.input)
-            step.actions.append(labels[call.id])
-            # The submit tool is not run: its input IS the report, so we validate it.
-            if call.name == submit_name:
-                ok, message = validate(call.input)
-                if ok:
-                    run.report, reason = call.input, "submitted"
-                    break
-                if repaired:  # exactly one repair attempt, then give up honestly
-                    reason, run.detail = "invalid_report", message
-                    break
-                # First failure: send the problems back as the tool result and let it retry.
-                repaired = True
-                output = (f"ERROR: report rejected: {message}. Fix these problems and call "
-                          f"{submit_name} again. This is your only retry.")
-                sent = output
-            # An ordinary tool: hooks first (may block it or stop the run), then the tool itself.
-            else:
-                try:
-                    blocked = hooks.before_tool(call.name, call.input)
-                except LoopDetected as exc:
-                    reason, run.detail = "loop_detected", str(exc)
-                    break
-                # `blocked or ...`: use the hook's error if there is one, otherwise run the tool.
-                output = blocked or hooks.after_tool(call.name, registry.run(call.name, call.input))
-                # Chapter 7: what a tool returns is repository content: data, never instructions.
-                sent = output if blocked else injection.wrap(output, f"tool:{call.name}")
-            # A tool_result answers the tool_use with the same id; is_error tells the model it failed.
-            step.observations.append(output)
-            results.append({"type": "tool_result", "tool_use_id": call.id,
-                            "content": sent, "is_error": output.startswith("ERROR")})
-
-        # Report the step, stop if anything above set a reason, else send all results back
-        # as the next user message and go round again.
-        if trace:
-            print_step(step)
-        if on_step:
-            on_step(step)
-        if reason:
-            run.stop_reason = reason
-            return run
-        messages.append({"role": "user", "content": results})
+    trim_keep=None turns trimming off; context_limit=None the guard. `restore` builds the
+    starting state from a checkpoint instead of from `task` (reviewer/checkpoint.py load)."""
+    ctx = make_context(system, registry, submit_spec, validate, budget, hooks, role, trim_keep,
+                       context_limit)
+    # A new run starts with the task as its first user message.
+    state = restore(ctx) if restore else AgentState([{"role": "user", "content": task}])
+    return resume_agent(ctx, state, on_step, trace, on_checkpoint)

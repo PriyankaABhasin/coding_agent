@@ -122,7 +122,7 @@ def test_activity_context_round_trips(spans, monkeypatch):
     """Starter span -> workflow input (as data) -> activity span, a child, with its attempt."""
     monkeypatch.delenv("FAKE_RATE_LIMITS", raising=False)
 
-    def fake_specialist(name, commit, brief, on_step, attempt=1):
+    def fake_specialist(name, commit, brief, on_step, attempt=1, **_):
         with telemetry.span("specialist inner", **{"specialist.attempt": attempt}):
             return {"specialist": name}
 

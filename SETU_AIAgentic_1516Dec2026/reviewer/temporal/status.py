@@ -25,6 +25,10 @@ async def main(argv: list[str] | None = None) -> None:
     execution = (await handle.describe()).status
     print(f"{handle.id}: execution {execution.name if execution else 'UNKNOWN'}, "
           f"review status {await handle.query(ReviewWorkflow.current_status)!r}")
+    paused = await handle.query(ReviewWorkflow.paused_agents)
+    if paused:  # docs/TEMPORAL_PLAN.md section 9: say what to do, not just that it waits
+        print(f"waiting for credit: {', '.join(paused)}. Top up, then: "
+              f"python -m reviewer.temporal.resume {args.sha}")
 
 
 if __name__ == "__main__":

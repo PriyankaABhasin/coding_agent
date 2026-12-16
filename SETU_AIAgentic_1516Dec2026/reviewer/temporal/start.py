@@ -55,11 +55,12 @@ async def connect() -> Client:
     return await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
 
 
-async def start_review(client: Client, commit: str, approval_timeout: float) -> WorkflowHandle:
+async def start_review(client: Client, commit: str, approval_timeout: float,
+                       pause_timeout: float = 24 * 3600) -> WorkflowHandle:
     """Start ReviewWorkflow for `commit` and return a handle to it (without waiting for the result)."""
     # Chapter 7: one redaction key per review, shared by all its activities. It sits
     # in the workflow history: protect that history like the code under review.
-    request = ReviewRequest(commit, approval_timeout, telemetry.inject(), secrets.token_hex(16))
+    request = ReviewRequest(commit, approval_timeout, telemetry.inject(), secrets.token_hex(16), pause_timeout)
     # The id is derived from the commit, so a second start for the same commit is refused
     # while the first runs. The task queue is where the worker is listening.
     return await client.start_workflow(ReviewWorkflow.run, request,
@@ -77,6 +78,8 @@ async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start a durable review of one commit.")
     parser.add_argument("sha")
     parser.add_argument("--approval-timeout", default="24h", help='e.g. "2m", "24h"')
+    parser.add_argument("--pause-timeout", default="24h",
+                        help='how long to wait for a top-up when out of credit, e.g. "30m", "24h"')
     parser.add_argument("--subject", type=subjects.check, metavar="TAG",
                         help="tag this review's stored data for later erasure")
     args = parser.parse_args(argv)
@@ -85,7 +88,8 @@ async def main(argv: list[str] | None = None) -> int:
     # The root span stays open for the whole wait, so every activity span nests under it.
     with telemetry.span("review", {**telemetry.review_attributes(commit),
                                    **subjects.attributes(args.subject)}) as root:
-        handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout))
+        handle = await start_review(await connect(), commit, parse_duration(args.approval_timeout),
+                                    parse_duration(args.pause_timeout))
         # Chapter 8: record where this review's data lives, so it can be erased later.
         if args.subject:
             subjects.record(args.subject, "trace", telemetry.current_trace_id())
