@@ -1,6 +1,6 @@
 # Plan: durable agents with Temporal
 
-Status: plan. Phase 1 is built (`AgentState`, `take_turn`, `--state-file` and `--resume`: see Prompt 18 in `PROMPT_LOG.md`). Phases 2 and later are not. This file answers "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped".
+Status: phases 0 to 6 are built (see Prompts 18 to 23 in `PROMPT_LOG.md` and decisions D121 to D144). Phase 7 (object-store workspace, workers on more than one machine, versioning, retention, alerts) is not. This file answers "how does each agent need to be built so that a crash, such as running out of credits, resumes at the stage where it stopped".
 
 ## 1. The problem, from the live runs
 
@@ -19,7 +19,7 @@ Goal: every agent saves its state after every step. A run that stops for any rea
 | Lets a workflow wait for a signal for any length of time (a pause that costs nothing). | Hold large data. A payload is limited to about 2 MB, and one workflow history to 51,200 events or 50 MB ([limits](https://docs.temporal.io/workflow-execution/limits)). |
 | Shows every step in a web UI and lets you reset a workflow to an earlier event. | Share files between machines. The workspace needs its own durable store (section 5). |
 
-The Python SDK `temporalio` is at version 1.38.0 and lists Python 3.14, which our venv uses. A local development server is enough to start (`temporal server start-dev`); the CLI is not installed on this computer, and Docker is.
+The Python SDK `temporalio` is at version 1.38.0 and lists Python 3.14, which our venv uses. A local development server is enough to start (`temporal server start-dev`).
 
 Temporal is for the orchestration of the agent system. It is not the "Celery with Redis" of `architecture.md`. That rule is for the apps that the system builds. The two do not touch.
 
@@ -172,3 +172,18 @@ Each phase can be merged and tested alone, and the system keeps working after ea
 - **Two ways to run the agents** (the CLI and the workflow) can drift. Mitigation: both call the same step functions from phase 1. The CLI can keep the simple `while` loop with the state saved to a file, which is also a cheap resume without a Temporal server.
 
 Sources: [Temporal workflow execution limits](https://docs.temporal.io/workflow-execution/limits), [Python activity timeouts and heartbeats](https://docs.temporal.io/develop/python/activities/timeouts), [Python error handling](https://docs.temporal.io/develop/python/failure-detection).
+
+## 13. How to run it (built)
+
+```
+temporal server start-dev                                          # 1. the Temporal server
+python -m coding_agent.worker --runs-dir runs --provider openrouter --env-file .env   # 2. the worker: runs the agents
+python -m coding_agent.web --runs-dir runs                         # 3. the page: http://127.0.0.1:8765
+python -m coding_agent.web --engine local --env-file .env          # no Temporal: the agents run in the web process
+```
+
+- Out of credit: the agent shows "paused" and waits. Add credit, press **Resume** on the page. It continues at the same step.
+- Kill the worker (or close the laptop) in the middle of a run: start the worker again. The run continues from the last finished step. A model call that was cut is sent again.
+- A failed agent: **Retry** continues it from its last saved step, **Skip** goes on without it.
+- Where things are: `runs/<run_id>/` holds the saved states, the ledger, the PRD artifacts, the workspaces and `events.jsonl`. These files contain your code and PRDs; do not share the folder.
+- Tests: `pytest` (the workflow tests start a real dev server and are skipped if the `temporal` CLI is missing).

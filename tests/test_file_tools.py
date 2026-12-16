@@ -89,3 +89,16 @@ def test_write_size_limit_and_bad_input(workspace):
     assert run_tool("write_file", {"path": "a.txt"}).is_error  # missing content
     assert run_tool("write_file", {"path": "a.txt", "content": 5}).is_error
     assert run_tool("nope", {}).is_error
+
+
+@pytest.mark.parametrize("path", [".GIT/hooks/pre-commit", ".Git/config", "sub/.gIt/HEAD", ".ENV", ".Env.local", ".env.EXAMPLE.bak"])
+def test_blocked_names_ignore_case(workspace, path):
+    """On a case-insensitive disk, .GIT and .ENV are the same files as .git and .env."""
+    result = run_tool("write_file", {"path": path, "content": "x"})
+    assert result.is_error and "access denied" in result.content
+    assert not (workspace / path).exists()
+
+
+def test_the_example_env_file_is_still_allowed_in_any_case(workspace):
+    for name in (".env.example", ".ENV.EXAMPLE"):
+        assert not run_tool("write_file", {"path": name, "content": "KEY="}).is_error

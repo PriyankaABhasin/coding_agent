@@ -18,6 +18,7 @@ from typing import Any, Callable
 from . import loop
 from .agents import get_agent
 from .prds import CODER_TASK, build_user_message
+from .store import RunStore
 
 Emit = Callable[[dict[str, Any]], None]
 
@@ -65,6 +66,34 @@ def save_prd(agent: str, result: Any, workspace: Path, prds: Path) -> None:
         (prds / PRD_FILE[agent]).write_text(result.final_text + "\n", encoding="utf-8")
 
 
+def agent_job(agent: str, request: str, run_dir: Path) -> tuple[str, Path]:
+    """The first user message and the workspace of an agent. The same for the local run and the Temporal run."""
+    prds = run_dir / "prds"
+    if agent == "coder":
+        return build_user_message(CODER_TASK, [prds]), run_dir / "app"
+    task = TASKS[agent].format(request=request.strip()) + NO_QUESTIONS
+    return build_user_message(task, [prds] if prds.is_dir() and any(prds.rglob("*.md")) else []), run_dir / "work" / agent
+
+
+def prd_text(agent: str, prds: Path) -> str:
+    """The PRD of an agent as one text (it is one file, or a folder of files)."""
+    target = prds / PRD_FILE[agent]
+    if target.is_file():
+        return target.read_text(encoding="utf-8")
+    folder = prds / PRD_FILE[agent].removesuffix(".md")
+    return "\n\n".join(f.read_text(encoding="utf-8") for f in sorted(folder.glob("*.md"))) if folder.is_dir() else ""
+
+
+def result_record(result: Any) -> dict[str, Any]:
+    """The small record of how an agent ended. It is what the parent flow and the page need."""
+    return {"status": result.status, "error": result.error, "turns": result.turns, "usage": dict(result.usage),
+            "files": len(result.files_written)}
+
+
+def stage_status(result_status: str) -> str:
+    return "done" if result_status == "done" else ("stopped" if result_status == "stopped" else "failed")
+
+
 def run_pipeline(
     request: str,
     run_dir: Path,
@@ -77,11 +106,20 @@ def run_pipeline(
     cancel: threading.Event,
     max_turns: int = 25,
     max_tokens: int = 16000,
+    store: RunStore | None = None,  # keep the state of each agent. A run that is run again continues.
+    run_id: str | None = None,
 ) -> str:
-    """Run the flow. Return 'done', 'failed' or 'stopped'."""
+    """Run the flow. Return 'done', 'failed' or 'stopped'.
+
+    With a `store`, each agent saves its state after every turn and its tool results in the ledger.
+    Run again with the same run id, the agents that ended are skipped and the others continue from
+    their last saved turn. This is the recovery of the local engine (the Temporal engine does the
+    same, with a server)."""
     run_dir.mkdir(parents=True, exist_ok=True)
     prds = run_dir / "prds"
     prds.mkdir(exist_ok=True)
+    if store is not None and run_id is None:
+        raise ValueError("a store needs a run id.")
 
     def run_one(agent: str) -> str:
         def agent_emit(kind: str, data: dict[str, Any]) -> None:
@@ -91,25 +129,31 @@ def run_pipeline(
         if cancel.is_set():
             emit({"agent": agent, "kind": "stage", "status": "skipped", "t": time.time()})
             return "stopped"
+        if store is not None and (ended := store.load_result(run_id, agent)) is not None:
+            emit({"agent": agent, "kind": "stage", "status": "resumed_done", "t": time.time()})  # it ended in an earlier run
+            return stage_status(ended["status"])
         try:
             spec = get_agent(agent)
-            if agent == "coder":
-                message = build_user_message(CODER_TASK, [prds])
-                workspace = run_dir / "app"
-            else:
-                task = TASKS[agent].format(request=request.strip()) + NO_QUESTIONS
-                message = build_user_message(task, [prds] if any(prds.rglob("*.md")) else [])
-                workspace = run_dir / "work" / agent
-            result = loop.run_agent(spec, message, workspace, client=client, model=model, compat=compat,
-                                    max_turns=max_turns, max_tokens=max_tokens, cancel=cancel, on_event=agent_emit)
+            message, workspace = agent_job(agent, request, run_dir)
+            saved = store.latest_state(run_id, agent) if store is not None else None
+            result = loop.run_agent(
+                spec, message, workspace, client=client, model=model, compat=compat,
+                max_turns=max_turns, max_tokens=max_tokens, cancel=cancel, on_event=agent_emit,
+                state=saved[1] if saved and not saved[1].ended else None,
+                on_state=(lambda st: store.save_state(run_id, agent, st)) if store is not None else None,
+                ledger=store.ledger(run_id, agent) if store is not None else None)
         except Exception as error:  # a broken agent must not break the whole run
             agent_emit("done", {"status": "failed", "error": f"{type(error).__name__}: {error}"[:300], "turns": 0, "files": 0, "usage": {}})
             return "failed"
         if agent in PRD_FILE and result.status == "done":
             save_prd(agent, result, workspace, prds)
+            if store is not None:
+                store.save_artifact(run_id, PRD_FILE[agent].removesuffix(".md"), prd_text(agent, prds))
+        if store is not None and result.status in ("done", "failed", "refused"):  # a final end. The others can continue.
+            store.save_result(run_id, agent, result_record(result))
         if result.final_text:
             emit({"agent": agent, "kind": "output", "text": result.final_text[:30000], "t": time.time()})
-        return "done" if result.status == "done" else ("stopped" if result.status == "stopped" else "failed")
+        return stage_status(result.status)
 
     stages = [list(s) for s in STAGES] + ([["coder"]] if include_coder else [])
     for stage in stages:

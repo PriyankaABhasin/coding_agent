@@ -245,3 +245,69 @@ Every prompt given in this project, recorded verbatim, in order, with what it pr
 - `coding_agent/loop.py`: the loop is split into steps with one serialisable `AgentState` (phase 1 of `docs/TEMPORAL_PLAN.md`); `run_agent` can continue from a saved state
 - `coding_agent/cli.py`: `--state-file` and `--resume`
 - `tests/test_state.py`
+
+
+## 19. Install Temporal and continue
+
+**Prompt:**
+
+> Install and continue
+
+**Produced:**
+- Temporal CLI 1.10.2 (the development server; in this build session it was taken out of the `temporalio/temporal` image, because the usual download is blocked), `temporalio` 1.38.0 in `pyproject.toml`
+- `coding_agent/durable/` (`hello.py`: a hello-world workflow), `tests/test_durable.py`; `tests/conftest.py` starts a real `temporal server start-dev` once per test session (skipped if the CLI is not found)
+- `coding_agent/store.py` (run store, tool ledger, artifacts), `coding_agent/errors.py` (typed model errors), the steps and the ledger in `loop.py`, the ledger in the CLI, the store in the pipeline
+- `tests/test_store.py`
+
+## 20. Phase 3 of the Temporal plan
+
+**Prompt:**
+
+> Start phase 3
+
+**Produced:**
+- `coding_agent/durable/activities.py` (the activities, their options and retry policies, `make_worker`), `coding_agent/durable/events.py` (event log)
+- `tests/test_activities.py` (each activity alone); a server test in `tests/test_durable.py`
+
+## 21. Phase 4 of the Temporal plan
+
+**Prompt:**
+
+> Start phase 4
+
+**Produced:**
+- `coding_agent/durable/workflows.py` (`AgentWorkflow`)
+- `tests/test_workflows.py`, `tests/data/agent_workflow_history.json` (a saved history for the replay test)
+
+## 22. Phase 5 of the Temporal plan
+
+**Prompt:**
+
+> Start phase 5
+
+**Produced:**
+- `RunWorkflow` in `coding_agent/durable/workflows.py`; activities `reopen_agent` and `collect_prd`
+- `tests/test_run_workflow.py`
+
+## 23. Phase 6 of the Temporal plan
+
+**Prompt:**
+
+> Start phase 6
+
+**Produced:**
+- `coding_agent/worker.py` (the Temporal worker)
+- `coding_agent/web.py`: `--engine temporal` (default) and `--engine local`; the page reads the event log file; recovery of running runs after a restart; `/api/resume`, `/api/retry`, `/api/skip`
+- `coding_agent/web_static/index.html`: Paused banner with Resume, Failed with Retry / Skip, engine label, re-attach to an active run
+- `tests/test_web.py` (both engines), `tests/test_worker.py` (a worker process killed with SIGKILL in the middle of a run; a second worker finishes it)
+- Checked by hand in Chromium: pause, reload of the page, Resume, Retry. *Not done: a live run on OpenRouter (no key in the build session).*
+
+## 24. Block `.GIT` and `.ENV` in any case
+
+**Prompt:**
+
+> (From the reference log that the user pasted: "Fix the case bypass" after a security scan.) I found it by reading `tools/paths.py`, not by running the scanner.
+
+**Produced:**
+- `coding_agent/tools/paths.py`: `is_blocked` compares `.git` and `.env` names without regard to case (`casefold`)
+- `tests/test_file_tools.py`: `test_blocked_names_ignore_case` (6 paths; 5 of them failed before the fix, and `.env.EXAMPLE` is still allowed)

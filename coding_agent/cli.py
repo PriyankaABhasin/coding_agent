@@ -20,6 +20,7 @@ from pathlib import Path
 from . import loop, providers
 from .agents import PROMPT_FILES, ArchitectureError, get_agent
 from .prds import CODER_TASK, PrdError, build_user_message
+from .store import Ledger
 from .design_library import DesignLibraryError
 
 
@@ -164,12 +165,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     save = (lambda current: current.save(args.state_file)) if args.state_file else None
+    # The ledger keeps each tool result by call id, so a continued run does not run a finished tool call again.
+    ledger = Ledger(Path(str(args.state_file) + ".ledger")) if args.state_file else None
     try:
         result = loop.run_agent(spec, message, args.workspace, client=client,
                                 model=providers.resolve_model(args.provider, args.model), effort=args.effort,
                                 max_turns=args.max_turns, max_tokens=args.max_tokens,
                                 compat=args.provider != "anthropic", on_event=handler,
-                                state=state, on_state=save)
+                                state=state, on_state=save, ledger=ledger)
     except loop.StateError as error:  # the state is for another agent, or the run already ended
         print(f"error: {error}", file=sys.stderr)
         return 2

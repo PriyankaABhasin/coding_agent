@@ -9,3 +9,5 @@ __pycache__/
 .coding_agent_runs/
 graphify-out/
 *.state.json
+*.state.json.ledger/
+coding_agent_runs/

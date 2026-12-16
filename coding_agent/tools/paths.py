@@ -40,10 +40,11 @@ def use_workspace(path: str | Path):
 
 def is_blocked(path: Path) -> str | None:
     """Return the reason a path is blocked, or None if the path is allowed."""
+    # Compare without regard to case: on a case-insensitive disk (the default on macOS and Windows), ".GIT" and ".ENV" are the same files.
     for part in path.parts:
-        if part == ".git":
+        if part.casefold() == ".git":
             return "paths inside .git are blocked"
-    name = path.name
+    name = path.name.casefold()
     if name.startswith(".env") and name != ".env.example":
         return "environment files can hold secrets and are blocked"
     return None
